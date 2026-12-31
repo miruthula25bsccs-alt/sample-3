@@ -4,6 +4,27 @@ All notable commit-by-commit progressions for this project are documented in thi
 
 ---
 
+## [20c781f] - 2026-12-31 12:40:44 IST
+
+- **Progression**: `64892f6` --> `20c781f`
+- **Old Commit Hash**: `64892f6`
+- **New Commit Hash**: `20c781f`
+- **Timestamp (IST)**: `2026-12-31 12:40:44 IST`
+- **Commit Message**: `feat(app): add login, auth, dashboard navigation, project CRUD, and offline data layer`
+
+### Progression Summary
+Implemented the professional login screen, salted SHA-256 local authentication, session management, lockout protection, and AuthGuard.
+Added adaptive navigation covering Dashboard, Projects, Rooms, Jobs, Timeline, Quotation, Payments, Shopping, Reports, and Settings with budget/expense/progress summaries.
+Built complete project management CRUD with validation, active-project selection, and versioned JSON offline persistence with backup/restore.
+Fixed the broken nested gitlink (`greatest`), resolved merge conflict markers in four `setup/` docs, changed `NavigationDrawer.selectedIndex` from `-1` to `null`, and added a root `.gitignore`.
+
+### Keylogger Report
+Session log files exist in `setup/keylogger/Windows/logs/` and are excluded from Git via `.gitignore` (`*.log`).
+Log contents were intentionally not read or copied into the changelog to avoid exposing sensitive keystrokes.
+Static audit of all 36 Dart files reported 0 issues; `flutter` SDK is not installed on `PATH`, so `flutter analyze`/`flutter test` were not executed here.
+
+---
+
 ## [a2b4a70] - 2026-12-10 23:51:22 IST
 
 - **Progression**: `a46535e` --> `57bde24` --> `a2b4a70`
