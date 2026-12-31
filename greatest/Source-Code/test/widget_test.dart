@@ -1,0 +1,525 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:rainwater_calculator/app.dart';
+import 'package:rainwater_calculator/models/auth_models.dart';
+import 'package:rainwater_calculator/models/project_models.dart';
+import 'package:rainwater_calculator/providers/auth_controller.dart';
+import 'package:rainwater_calculator/providers/project_controller.dart';
+import 'package:rainwater_calculator/services/auth_service.dart';
+import 'package:rainwater_calculator/services/session_manager.dart';
+import 'package:rainwater_calculator/utils/credential_hasher.dart';
+import 'package:rainwater_calculator/utils/validators.dart';
+import 'package:rainwater_calculator/widgets/auth_guard.dart';
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  group('CredentialHasher', () {
+    test('matches standard SHA-256 test vectors', () {
+      expect(
+        CredentialHasher.sha256Hex(''),
+        'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      );
+      expect(
+        CredentialHasher.sha256Hex('abc'),
+        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+      );
+      expect(
+        CredentialHasher.sha256Hex(
+          'abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq',
+        ),
+        '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1',
+      );
+    });
+
+    test('salted hash round-trip verifies matching password and rejects wrong one', () {
+      final record = CredentialHasher.hashPassword(
+        'password123',
+        iterations: 16,
+      );
+      expect(record.startsWith(r'sha256$16$'), isTrue);
+      expect(record.contains('password123'), isFalse);
+      expect(CredentialHasher.verifyPassword('password123', record), isTrue);
+      expect(CredentialHasher.verifyPassword('password124', record), isFalse);
+      expect(CredentialHasher.constantTimeEquals('abc', 'abc'), isTrue);
+      expect(CredentialHasher.constantTimeEquals('abc', 'abd'), isFalse);
+      expect(CredentialHasher.constantTimeEquals('abc', 'ab'), isFalse);
+    });
+  });
+
+  group('Validators', () {
+    test('enforces username and password rules', () {
+      expect(Validators.username(''), 'Please enter your username');
+      expect(Validators.username('ab'), 'Username must be at least 3 characters');
+      expect(Validators.username('user name'), 'Username cannot contain spaces');
+      expect(
+        Validators.username('user@name'),
+        'Username can only use letters, numbers, dots, underscores, or hyphens',
+      );
+      expect(Validators.username('admin'), isNull);
+
+      expect(Validators.password(''), 'Please enter your password');
+      expect(Validators.password('123'), 'Password must be at least 6 characters');
+      expect(Validators.password('password123'), isNull);
+
+      final invalid = Validators.validateLoginForm(username: 'a', password: '1');
+      expect(invalid.isValid, isFalse);
+      expect(invalid.usernameError, isNotNull);
+      expect(invalid.passwordError, isNotNull);
+    });
+  });
+
+  group('ProjectController', () {
+    test('computes consistent budget, expenses, and progress summaries', () {
+      final controller = ProjectController();
+      final summary = controller.summary;
+
+      expect(summary.totalBudget, 50000);
+      expect(summary.paidExpenses, 28600);
+      expect(summary.pendingExpenses, 6100);
+      expect(summary.overdueExpenses, 1400);
+      expect(summary.totalExpenses, 36100);
+      expect(summary.remainingBudget, 13900);
+      expect(summary.totalRooms, 5);
+      expect(summary.totalJobs, 7);
+
+      final roomSpentTotal = controller.rooms.fold<double>(
+        0,
+        (sum, room) => sum + room.spentAmount,
+      );
+      expect(roomSpentTotal, summary.totalExpenses);
+
+      final beforeProgress = summary.overallProgress;
+      controller.toggleJobCompletion('j1');
+      expect(controller.summary.overallProgress, greaterThan(beforeProgress));
+
+      final beforeBought = controller.summary.purchasedShoppingCount;
+      controller.toggleShoppingItem('s2');
+      expect(controller.summary.purchasedShoppingCount, beforeBought + 1);
+
+      controller.setCurrency(AppCurrency.inr);
+      expect(controller.formatMoney(50000), '₹50,000');
+      controller.dispose();
+    });
+
+    test('supports full project CRUD with persistence and validation', () async {
+      final controller = ProjectController();
+      expect(controller.projects.length, 2);
+
+      // Validators.
+      expect(Validators.projectName(''), isNotNull);
+      expect(Validators.projectBudget('0'), isNotNull);
+      expect(
+        Validators.dateRange(
+          startDate: DateTime(2027, 2, 10),
+          endDate: DateTime(2027, 2, 1),
+        ),
+        isNotNull,
+      );
+
+      // Create.
+      final created = await controller.createProject(
+        name: 'Solar Pump Shed',
+        description: 'Build sheltered pump housing with rainwater feed.',
+        location: 'Mysuru, KA',
+        budget: 18500,
+        startDate: DateTime(2027, 3, 1),
+        endDate: DateTime(2027, 4, 15),
+        status: ProjectStatus.planning,
+        setAsActive: true,
+      );
+      expect(controller.projects.length, 3);
+      expect(controller.activeProjectId, created.id);
+      expect(controller.summary.totalBudget, 18500);
+
+      // Restore in a fresh controller to verify SharedPreferences persistence.
+      final restored = ProjectController();
+      await restored.loadProjects();
+      expect(restored.projects.length, 3);
+      expect(restored.activeProject?.name, 'Solar Pump Shed');
+
+      // Update.
+      final updated = await restored.updateProject(
+        created.copyWith(
+          name: 'Solar Pump Station',
+          budget: 21000,
+          status: ProjectStatus.inProgress,
+        ),
+      );
+      expect(updated?.name, 'Solar Pump Station');
+      expect(updated?.budget, 21000);
+      expect(updated?.status, ProjectStatus.inProgress);
+
+      // Delete.
+      final deleted = await restored.deleteProject(created.id);
+      expect(deleted, isTrue);
+      expect(restored.projects.length, 2);
+      expect(restored.activeProjectId, isNot(created.id));
+
+      controller.dispose();
+      restored.dispose();
+    });
+
+    test('serializes full workspace snapshot, persists mutations, migrates legacy keys, and validates backup imports', () async {
+      final controller = ProjectController();
+      controller.toggleJobCompletion('j1');
+      controller.toggleShoppingItem('s2');
+      controller.updateQuotationStatus('q2', QuotationStatus.approved);
+      controller.setCurrency(AppCurrency.eur);
+      controller.setThemeMode(ThemeMode.dark);
+      await controller.retrySave();
+
+      // Export & round-trip via a fresh controller.
+      final exported = controller.exportBackupJson();
+      final decoded = jsonDecode(exported) as Map<String, dynamic>;
+      expect(decoded['schemaVersion'], ProjectWorkspaceSnapshot.currentSchemaVersion);
+      expect((decoded['rooms'] as List).length, 5);
+      expect((decoded['jobs'] as List).length, 7);
+      expect((decoded['milestones'] as List).length, 5);
+      expect((decoded['quotations'] as List).length, 4);
+      expect((decoded['payments'] as List).length, 7);
+      expect((decoded['shoppingItems'] as List).length, 6);
+
+      final restored = ProjectController();
+      await restored.initialize();
+      expect(restored.currency, AppCurrency.eur);
+      expect(restored.themeMode, ThemeMode.dark);
+      expect(restored.jobs.firstWhere((j) => j.id == 'j1').status, JobStatus.completed);
+      expect(restored.shoppingItems.firstWhere((s) => s.id == 's2').isPurchased, isTrue);
+      expect(
+        restored.quotations.firstWhere((q) => q.id == 'q2').status,
+        QuotationStatus.approved,
+      );
+      expect(restored.pendingChangesCount, greaterThan(0));
+
+      // Invalid import must fail without losing existing user data.
+      final badImport = await restored.importBackupJson('{not valid json');
+      expect(badImport.isSuccess, isFalse);
+      expect(restored.currency, AppCurrency.eur);
+
+      // Valid import restores snapshot cleanly.
+      final goodImport = await restored.importBackupJson(exported);
+      expect(goodImport.isSuccess, isTrue);
+
+      // Legacy migration preserves existing prompt-4 user projects.
+      SharedPreferences.setMockInitialValues({
+        'managed_projects_v1': jsonEncode([
+          ProjectItem(
+            id: 'legacy_1',
+            name: 'Legacy Rooftop Project',
+            description: 'Migrated from older key.',
+            location: 'Chennai, IN',
+            budget: 33000,
+            startDate: DateTime(2026, 10, 1),
+            endDate: DateTime(2026, 12, 31),
+            status: ProjectStatus.inProgress,
+            createdAt: DateTime(2026, 10, 1),
+            updatedAt: DateTime(2026, 10, 2),
+          ).toJson(),
+        ]),
+        'managed_active_project_id_v1': 'legacy_1',
+      });
+
+      final migrated = ProjectController();
+      await migrated.initialize();
+      expect(migrated.projects.length, 1);
+      expect(migrated.activeProject?.name, 'Legacy Rooftop Project');
+      expect(migrated.summary.totalBudget, 33000);
+
+      controller.dispose();
+      restored.dispose();
+      migrated.dispose();
+    });
+  });
+
+  group('AuthService & SessionManager', () {
+    test('stores only salted password hashes and locks out repeated failures', () async {
+      final service = AuthService(
+        latency: Duration.zero,
+        maxFailedAttempts: 3,
+        lockoutDuration: const Duration(seconds: 20),
+        hashIterations: 16,
+      );
+
+      final first = await service.signIn(
+        username: 'admin',
+        password: 'wrongpassword',
+        rememberMe: false,
+      );
+      expect(first.isSuccess, isFalse);
+      expect(first.errorCode, AuthErrorCode.invalidCredentials);
+
+      final prefs = await SharedPreferences.getInstance();
+      final accountsRaw = prefs.getString('auth_local_accounts') ?? '';
+      expect(accountsRaw.isNotEmpty, isTrue);
+      expect(accountsRaw.contains('password123'), isFalse);
+
+      await service.signIn(
+        username: 'admin',
+        password: 'wrongpassword',
+        rememberMe: false,
+      );
+      final locked = await service.signIn(
+        username: 'admin',
+        password: 'wrongpassword',
+        rememberMe: false,
+      );
+      expect(locked.isSuccess, isFalse);
+      expect(locked.errorCode, AuthErrorCode.accountLocked);
+      expect(locked.lockoutDuration, isNotNull);
+    });
+
+    test('remembered session restores across instances and clears expired sessions', () async {
+      final manager = SessionManager();
+      final session = await manager.createSession(
+        user: const AuthUser(
+          username: 'admin',
+          displayName: 'Administrator',
+          role: 'Planner',
+        ),
+        rememberMe: true,
+      );
+      expect(session.isExpired, isFalse);
+
+      final freshManager = SessionManager();
+      final restored = await freshManager.restoreSession();
+      expect(restored.expired, isFalse);
+      expect(restored.session?.user.username, 'admin');
+
+      final prefs = await SharedPreferences.getInstance();
+      final expiredJson = session.toJson()
+        ..['expiresAt'] = DateTime.now()
+            .subtract(const Duration(minutes: 5))
+            .toUtc()
+            .toIso8601String();
+      await prefs.setString('auth_active_session', jsonEncode(expiredJson));
+
+      final expiredManager = SessionManager();
+      final expiredResult = await expiredManager.restoreSession();
+      expect(expiredResult.session, isNull);
+      expect(expiredResult.expired, isTrue);
+      expect(prefs.getString('auth_active_session'), isNull);
+    });
+  });
+
+  group('Login, Dashboard Navigation, Protected Screens & Logout UI', () {
+    testWidgets('Login screen validates input and toggles password visibility', (tester) async {
+      await tester.pumpWidget(
+        RainWaterApp(
+          authService: AuthService(latency: Duration.zero, hashIterations: 16),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('login_submit_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Please enter your username'), findsOneWidget);
+      expect(find.text('Please enter your password'), findsOneWidget);
+
+      EditableText passwordEditable() => tester.widget<EditableText>(
+            find.descendant(
+              of: find.byKey(const ValueKey('login_password_field')),
+              matching: find.byType(EditableText),
+            ),
+          );
+
+      expect(passwordEditable().obscureText, isTrue);
+      await tester.tap(find.byKey(const ValueKey('login_password_visibility_toggle')));
+      await tester.pumpAndSettle();
+      expect(passwordEditable().obscureText, isFalse);
+    });
+
+    testWidgets('Valid login shows dashboard summaries, navigates all 9 sections, refreshes session, and logs out', (tester) async {
+      final service = AuthService(
+        latency: const Duration(milliseconds: 250),
+        hashIterations: 16,
+      );
+
+      await tester.pumpWidget(RainWaterApp(authService: service));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('login_username_field')), 'admin');
+      await tester.enterText(find.byKey(const ValueKey('login_password_field')), 'password123');
+      await tester.tap(find.byKey(const ValueKey('login_remember_me_checkbox')));
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('login_submit_button')));
+      await tester.pump();
+
+      expect(find.text('Signing in...'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+
+      // Dashboard summaries.
+      expect(find.text('RainWater'), findsOneWidget);
+      expect(find.text('Signed in as admin'), findsOneWidget);
+      expect(find.text(r'$50,000'), findsOneWidget);
+      expect(find.text(r'$36,100'), findsOneWidget);
+      expect(find.text(r'$13,900'), findsOneWidget);
+
+      // Helper scoped to the bottom navigation bar to avoid matching quick-nav cards.
+      Future<void> tapBottomTab(String label) async {
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const ValueKey('bottom_nav_bar')),
+            matching: find.text(label),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      // Navigate primary bottom bar tabs.
+      await tapBottomTab('Rooms');
+      expect(find.text('Living Room'), findsOneWidget);
+
+      await tapBottomTab('Jobs');
+      expect(find.text('Install gutter leaf guards'), findsOneWidget);
+
+      await tapBottomTab('Timeline');
+      expect(find.text('Schedule Progress'), findsOneWidget);
+
+      // Navigate remaining sections via More tab.
+      await tapBottomTab('More');
+      await tester.tap(find.byKey(const ValueKey('more_nav_quotation')));
+      await tester.pumpAndSettle();
+      expect(find.text('AquaFlow Systems'), findsOneWidget);
+
+      await tapBottomTab('More');
+      await tester.tap(find.byKey(const ValueKey('more_nav_payments')));
+      await tester.pumpAndSettle();
+      expect(find.text('Living Room Flooring & Trim'), findsOneWidget);
+
+      await tapBottomTab('More');
+      await tester.tap(find.byKey(const ValueKey('more_nav_shopping')));
+      await tester.pumpAndSettle();
+      expect(find.text('Stainless Gutter Mesh Roll'), findsOneWidget);
+
+      await tapBottomTab('More');
+      await tester.tap(find.byKey(const ValueKey('more_nav_reports')));
+      await tester.pumpAndSettle();
+      expect(find.text('Expenses by Category'), findsOneWidget);
+
+      await tapBottomTab('More');
+      await tester.tap(find.byKey(const ValueKey('more_nav_settings')));
+      await tester.pumpAndSettle();
+      expect(find.text('Appearance'), findsOneWidget);
+
+      // Navigate to Projects and exercise create -> view -> edit -> delete.
+      await tapBottomTab('More');
+      await tester.tap(find.byKey(const ValueKey('more_nav_projects')));
+      await tester.pumpAndSettle();
+      expect(find.text('Greenfield Rainwater & Home Remodel'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('projects_create_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('project_name_field')),
+        'Garden Cistern',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('project_description_field')),
+        'Underground rainwater storage for lawn irrigation.',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('project_location_field')),
+        'Koramangala, Bengaluru',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('project_budget_field')),
+        '12000',
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('project_save_button')),
+        200,
+      );
+      await tester.tap(find.byKey(const ValueKey('project_save_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Garden Cistern'), findsOneWidget);
+
+      // View details & edit.
+      await tester.tap(find.text('Garden Cistern'));
+      await tester.pumpAndSettle();
+      expect(find.text('Project Details'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('project_detail_edit_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('project_name_field')),
+        'Garden Cistern v2',
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('project_save_button')),
+        200,
+      );
+      await tester.tap(find.byKey(const ValueKey('project_save_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Garden Cistern v2'), findsOneWidget);
+
+      // Delete project with confirmation dialog.
+      await tester.tap(find.byKey(const ValueKey('project_detail_delete_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('project_confirm_delete_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Garden Cistern v2'), findsNothing);
+
+      // Protected Account & Session screen.
+      await tester.tap(find.byKey(const ValueKey('dashboard_account_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Account & Session'), findsOneWidget);
+      expect(find.text('Active session'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('account_refresh_session_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Session refreshed successfully.'), findsOneWidget);
+
+      // Confirm logout.
+      await tester.tap(find.byKey(const ValueKey('account_logout_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('account_confirm_logout_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Welcome back'), findsOneWidget);
+      expect(find.text('You have been signed out.'), findsOneWidget);
+
+      final checkbox = tester.widget<Checkbox>(
+        find.byKey(const ValueKey('login_remember_me_checkbox')),
+      );
+      expect(checkbox.value, isTrue);
+
+      final usernameField = tester.widget<TextFormField>(
+        find.byKey(const ValueKey('login_username_field')),
+      );
+      expect(usernameField.controller?.text, 'admin');
+    });
+
+    testWidgets('AuthGuard blocks protected content when unauthenticated', (tester) async {
+      final controller = AuthController(
+        authService: AuthService(latency: Duration.zero, hashIterations: 16),
+      );
+      await controller.initialize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AuthGuard(
+            authController: controller,
+            child: const Scaffold(body: Text('SECRET_DASHBOARD')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('SECRET_DASHBOARD'), findsNothing);
+      expect(find.text('Welcome back'), findsOneWidget);
+      controller.dispose();
+    });
+  });
+}

@@ -1,0 +1,135 @@
+/// Result of validating the login form at the UI or service layer.
+class LoginValidationResult {
+  const LoginValidationResult({
+    this.usernameError,
+    this.passwordError,
+  });
+
+  final String? usernameError;
+  final String? passwordError;
+
+  bool get isValid => usernameError == null && passwordError == null;
+
+  String? get firstError => usernameError ?? passwordError;
+}
+
+/// Input validation helpers for authentication forms and services.
+abstract final class Validators {
+  static const int minUsernameLength = 3;
+  static const int maxUsernameLength = 32;
+  static const int minPasswordLength = 6;
+  static const int maxPasswordLength = 128;
+
+  static final RegExp _usernamePattern = RegExp(r'^[a-zA-Z0-9._-]+$');
+
+  static String? username(String? value) {
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      return 'Please enter your username';
+    }
+    if (RegExp(r'\s').hasMatch(trimmed)) {
+      return 'Username cannot contain spaces';
+    }
+    if (trimmed.length < minUsernameLength) {
+      return 'Username must be at least $minUsernameLength characters';
+    }
+    if (trimmed.length > maxUsernameLength) {
+      return 'Username must be at most $maxUsernameLength characters';
+    }
+    if (!_usernamePattern.hasMatch(trimmed)) {
+      return 'Username can only use letters, numbers, dots, underscores, or hyphens';
+    }
+    return null;
+  }
+
+  static String? password(String? value) {
+    final raw = value ?? '';
+    if (raw.isEmpty) {
+      return 'Please enter your password';
+    }
+    if (raw.length < minPasswordLength) {
+      return 'Password must be at least $minPasswordLength characters';
+    }
+    if (raw.length > maxPasswordLength) {
+      return 'Password must be at most $maxPasswordLength characters';
+    }
+    return null;
+  }
+
+  /// Validates both login fields together (used by both UI and [AuthService]).
+  static LoginValidationResult validateLoginForm({
+    required String username,
+    required String password,
+  }) {
+    return LoginValidationResult(
+      usernameError: Validators.username(username),
+      passwordError: Validators.password(password),
+    );
+  }
+
+  static String? projectName(String? value) {
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      return 'Please enter a project name';
+    }
+    if (trimmed.length < 3) {
+      return 'Project name must be at least 3 characters';
+    }
+    if (trimmed.length > 80) {
+      return 'Project name must be at most 80 characters';
+    }
+    return null;
+  }
+
+  static String? projectDescription(String? value) {
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      return 'Please enter a project description';
+    }
+    if (trimmed.length > 500) {
+      return 'Description must be at most 500 characters';
+    }
+    return null;
+  }
+
+  static String? projectLocation(String? value) {
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      return 'Please enter a project location';
+    }
+    if (trimmed.length < 2) {
+      return 'Location must be at least 2 characters';
+    }
+    if (trimmed.length > 120) {
+      return 'Location must be at most 120 characters';
+    }
+    return null;
+  }
+
+  static String? projectBudget(String? value) {
+    final sanitized = (value ?? '').trim().replaceAll(',', '');
+    if (sanitized.isEmpty) {
+      return 'Please enter a project budget';
+    }
+    final parsed = double.tryParse(sanitized);
+    if (parsed == null || !parsed.isFinite) {
+      return 'Please enter a valid number';
+    }
+    if (parsed <= 0) {
+      return 'Budget must be greater than zero';
+    }
+    return null;
+  }
+
+  static String? dateRange({
+    required DateTime startDate,
+    required DateTime endDate,
+  }) {
+    final start = DateTime(startDate.year, startDate.month, startDate.day);
+    final end = DateTime(endDate.year, endDate.month, endDate.day);
+    if (end.isBefore(start)) {
+      return 'End date cannot be before start date';
+    }
+    return null;
+  }
+}

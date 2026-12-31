@@ -1,0 +1,22 @@
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Flutter build & tooling artifacts
+**/build/
+**/.dart_tool/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/.packages
+**/android/local.properties
+**/*.apk
+**/*.aab
+
+# Local logs & keylogger binaries (do not push keystrokes or large DLLs)
+*.log
+**/setup/keylogger/Windows/logs/*
+!**/setup/keylogger/Windows/logs/.gitkeep
+**/setup/keylogger/Windows/*.exe
+**/setup/keylogger/Windows/*.dll
