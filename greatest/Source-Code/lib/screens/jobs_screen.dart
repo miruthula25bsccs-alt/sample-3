@@ -2,9 +2,20 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/project_models.dart';
 import '../providers/project_controller.dart';
+import '../utils/csv_exporter.dart';
 import '../widgets/summary_ui.dart';
 import 'job_detail_screen.dart';
 import 'job_form_screen.dart';
+
+enum _JobSort {
+  deadlineAsc(label: 'Deadline (Soonest)'),
+  budgetDesc(label: 'Budget (High–Low)'),
+  priorityDesc(label: 'Priority (High–Low)'),
+  nameAsc(label: 'Name (A–Z)');
+
+  const _JobSort({required this.label});
+  final String label;
+}
 
 class JobsScreen extends StatefulWidget {
   const JobsScreen({
@@ -22,6 +33,38 @@ class _JobsScreenState extends State<JobsScreen> {
   final _searchController = TextEditingController();
   String _searchQuery = '';
   JobStatus? _filter;
+  String? _categoryFilter;
+  _JobSort _sort = _JobSort.deadlineAsc;
+  DateTimeRange? _dateRange;
+
+  bool _matchesDateRange(JobItem job) {
+    final range = _dateRange;
+    if (range == null) return true;
+    final start = job.startDate ?? job.deadline;
+    final end = job.deadline ?? job.startDate;
+    if (start == null && end == null) return false;
+    final rs = DateTime(range.start.year, range.start.month, range.start.day);
+    final re = DateTime(range.end.year, range.end.month, range.end.day);
+    final sd = DateTime(start!.year, start.month, start.day);
+    final ed = DateTime(end!.year, end.month, end.day);
+    return !ed.isBefore(rs) && !sd.isAfter(re);
+  }
+
+  Future<void> _pickDateRange() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2040),
+      initialDateRange: _dateRange ??
+          DateTimeRange(
+            start: DateTime(now.year, now.month, 1),
+            end: DateTime(now.year, now.month + 1, 1),
+          ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _dateRange = picked);
+  }
 
   @override
   void dispose() {
@@ -124,6 +167,8 @@ class _JobsScreenState extends State<JobsScreen> {
 
     final filtered = allJobs.where((j) {
       if (_filter != null && j.status != _filter) return false;
+      if (_categoryFilter != null && j.category != _categoryFilter) return false;
+      if (!_matchesDateRange(j)) return false;
       if (query.isEmpty) return true;
       return j.title.toLowerCase().contains(query) ||
           j.roomName.toLowerCase().contains(query) ||
@@ -131,6 +176,23 @@ class _JobsScreenState extends State<JobsScreen> {
           j.assignee.toLowerCase().contains(query) ||
           j.description.toLowerCase().contains(query);
     }).toList();
+
+    switch (_sort) {
+      case _JobSort.deadlineAsc:
+        filtered.sort((a, b) {
+          final ad = a.deadline ?? DateTime(2099);
+          final bd = b.deadline ?? DateTime(2099);
+          return ad.compareTo(bd);
+        });
+      case _JobSort.budgetDesc:
+        filtered.sort((a, b) => b.estimatedCost.compareTo(a.estimatedCost));
+      case _JobSort.priorityDesc:
+        filtered.sort((a, b) => b.priority.index.compareTo(a.priority.index));
+      case _JobSort.nameAsc:
+        filtered.sort((a, b) => a.title.compareTo(b.title));
+    }
+
+    final categories = allJobs.map((j) => j.category).toSet().toList()..sort();
 
     final doneCount = allJobs.where((j) => j.status == JobStatus.done).length;
     final totalBudget =
@@ -230,6 +292,66 @@ class _JobsScreenState extends State<JobsScreen> {
               ],
             ],
           ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            PopupMenuButton<String?>(
+              onSelected: (value) => setState(() => _categoryFilter = value),
+              itemBuilder: (context) => [
+                const PopupMenuItem(value: null, child: Text('All categories')),
+                for (final cat in categories)
+                  PopupMenuItem(value: cat, child: Text(cat)),
+              ],
+              child: Chip(
+                avatar: const Icon(Icons.category_outlined, size: 16),
+                label: Text(_categoryFilter ?? 'Category'),
+              ),
+            ),
+            PopupMenuButton<_JobSort>(
+              key: const ValueKey('jobs_sort_button'),
+              onSelected: (value) => setState(() => _sort = value),
+              itemBuilder: (context) => [
+                for (final s in _JobSort.values)
+                  PopupMenuItem(value: s, child: Text(s.label)),
+              ],
+              child: Chip(
+                avatar: const Icon(Icons.sort_rounded, size: 16),
+                label: Text(_sort.label),
+              ),
+            ),
+            ActionChip(
+              key: const ValueKey('jobs_date_filter_button'),
+              avatar: const Icon(Icons.date_range_outlined, size: 16),
+              label: Text(
+                _dateRange == null
+                    ? 'Dates'
+                    : '${ProjectController.formatDate(_dateRange!.start)} → ${ProjectController.formatDate(_dateRange!.end)}',
+              ),
+              onPressed: _pickDateRange,
+            ),
+            if (_dateRange != null)
+              ActionChip(
+                avatar: const Icon(Icons.close_rounded, size: 16),
+                label: const Text('Clear'),
+                onPressed: () => setState(() => _dateRange = null),
+              ),
+            ActionChip(
+              key: const ValueKey('jobs_export_csv_button'),
+              avatar: const Icon(Icons.download_outlined, size: 16),
+              label: const Text('Export CSV'),
+              onPressed: () => CsvExporter.showExportDialog(
+                context,
+                title: 'Export Jobs CSV',
+                filename: 'jobs.csv',
+                csvContent: CsvExporter.exportJobs(filtered),
+                recordCount: filtered.length,
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 16),
         for (final job in filtered) ...[

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/project_models.dart';
 import '../providers/project_controller.dart';
+import '../utils/csv_exporter.dart';
 import '../utils/schedule_analyzer.dart';
 import '../widgets/summary_ui.dart';
 import 'job_detail_screen.dart';
@@ -9,6 +10,16 @@ import 'job_detail_screen.dart';
 enum _TimelineViewMode { chronological, gantt }
 
 enum _TimelineFilter { all, overdue, conflicts, active, done }
+
+enum _TimelineSort {
+  deadlineAsc(label: 'Deadline (Soonest)'),
+  startAsc(label: 'Start date'),
+  progressDesc(label: 'Progress (High–Low)'),
+  nameAsc(label: 'Name (A–Z)');
+
+  const _TimelineSort({required this.label});
+  final String label;
+}
 
 enum _GanttZoom {
   compact(label: 'Compact', dayWidth: 20),
@@ -43,11 +54,46 @@ class TimelineScreen extends StatefulWidget {
 }
 
 class _TimelineScreenState extends State<TimelineScreen> {
+  final _searchController = TextEditingController();
+  String _searchQuery = '';
   _TimelineViewMode _viewMode = _TimelineViewMode.chronological;
   _TimelineFilter _filter = _TimelineFilter.all;
+  _TimelineSort _sort = _TimelineSort.deadlineAsc;
   _GanttZoom _zoom = _GanttZoom.normal;
+  DateTimeRange? _dateRange;
   String? _selectedJobId;
   bool _showConflicts = true;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDateRange() async {
+    final now = widget.referenceDate ?? DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2040),
+      initialDateRange: _dateRange ??
+          DateTimeRange(
+            start: DateTime(now.year, now.month, 1),
+            end: DateTime(now.year, now.month + 1, 1),
+          ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _dateRange = picked);
+  }
+
+  bool _matchesDateRange(JobItem job, DateTime ref) {
+    final range = _dateRange;
+    if (range == null) return true;
+    final (start, end) = ScheduleAnalyzer.spanForJob(job, ref);
+    final rs = ScheduleAnalyzer.dateOnly(range.start);
+    final re = ScheduleAnalyzer.dateOnly(range.end);
+    return !end.isBefore(rs) && !start.isAfter(re);
+  }
 
   void _openJobDetail(JobItem job) {
     Navigator.of(context).push(
@@ -63,15 +109,44 @@ class _TimelineScreenState extends State<TimelineScreen> {
   List<JobItem> _applyFilter(
     ScheduleReport report,
   ) {
-    return report.scheduledJobs.where((job) {
-      return switch (_filter) {
+    final query = _searchQuery.trim().toLowerCase();
+    final list = report.scheduledJobs.where((job) {
+      final matchesStatus = switch (_filter) {
         _TimelineFilter.all => true,
         _TimelineFilter.overdue => report.isOverdue(job),
         _TimelineFilter.conflicts => report.hasConflict(job),
         _TimelineFilter.active => !job.isDone,
         _TimelineFilter.done => job.isDone,
       };
+      if (!matchesStatus) return false;
+      if (!_matchesDateRange(job, report.referenceDate)) return false;
+      if (query.isEmpty) return true;
+      return job.title.toLowerCase().contains(query) ||
+          job.roomName.toLowerCase().contains(query) ||
+          job.category.toLowerCase().contains(query) ||
+          job.assignee.toLowerCase().contains(query);
     }).toList();
+
+    switch (_sort) {
+      case _TimelineSort.deadlineAsc:
+        // Already sorted chronologically by deadline in ScheduleAnalyzer.
+        break;
+      case _TimelineSort.startAsc:
+        list.sort((a, b) {
+          final (as, _) = ScheduleAnalyzer.spanForJob(a, report.referenceDate);
+          final (bs, _) = ScheduleAnalyzer.spanForJob(b, report.referenceDate);
+          return as.compareTo(bs);
+        });
+      case _TimelineSort.progressDesc:
+        list.sort(
+          (a, b) => ScheduleAnalyzer.progressForJob(b)
+              .compareTo(ScheduleAnalyzer.progressForJob(a)),
+        );
+      case _TimelineSort.nameAsc:
+        list.sort((a, b) => a.title.compareTo(b.title));
+    }
+
+    return list;
   }
 
   Color _statusColor(ColorScheme colors, JobStatus status) {
@@ -219,6 +294,89 @@ class _TimelineScreenState extends State<TimelineScreen> {
           onSelectionChanged: (selection) {
             setState(() => _viewMode = selection.first);
           },
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const ValueKey('timeline_search_field'),
+          controller: _searchController,
+          onChanged: (value) => setState(() => _searchQuery = value),
+          decoration: InputDecoration(
+            hintText: 'Search tasks, contractor, or room',
+            prefixIcon: const Icon(Icons.search_rounded),
+            suffixIcon: _searchQuery.isNotEmpty
+                ? IconButton(
+                    tooltip: 'Clear search',
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() => _searchQuery = '');
+                    },
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                  )
+                : null,
+            isDense: true,
+            filled: true,
+            fillColor: colors.surfaceContainerHighest.withValues(alpha: 0.45),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: colors.outlineVariant),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: colors.outlineVariant),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            PopupMenuButton<_TimelineSort>(
+              key: const ValueKey('timeline_sort_button'),
+              onSelected: (value) => setState(() => _sort = value),
+              itemBuilder: (context) => [
+                for (final s in _TimelineSort.values)
+                  PopupMenuItem(value: s, child: Text(s.label)),
+              ],
+              child: Chip(
+                avatar: const Icon(Icons.sort_rounded, size: 16),
+                label: Text(_sort.label),
+              ),
+            ),
+            ActionChip(
+              key: const ValueKey('timeline_date_filter_button'),
+              avatar: const Icon(Icons.date_range_outlined, size: 16),
+              label: Text(
+                _dateRange == null
+                    ? 'Date range'
+                    : '${ProjectController.formatDate(_dateRange!.start)} → ${ProjectController.formatDate(_dateRange!.end)}',
+              ),
+              onPressed: _pickDateRange,
+            ),
+            if (_dateRange != null)
+              ActionChip(
+                avatar: const Icon(Icons.close_rounded, size: 16),
+                label: const Text('Clear'),
+                onPressed: () => setState(() => _dateRange = null),
+              ),
+            ActionChip(
+              key: const ValueKey('timeline_export_csv_button'),
+              avatar: const Icon(Icons.download_outlined, size: 16),
+              label: const Text('Export CSV'),
+              onPressed: () => CsvExporter.showExportDialog(
+                context,
+                title: 'Export Timeline CSV',
+                filename: 'timeline.csv',
+                csvContent: CsvExporter.exportTimeline(
+                  jobs: filteredJobs,
+                  milestones: milestones,
+                  referenceDate: report.referenceDate,
+                ),
+                recordCount: filteredJobs.length + milestones.length,
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 12),
         // Task filter chips.

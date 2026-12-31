@@ -12,6 +12,7 @@ import 'package:rainwater_calculator/providers/project_controller.dart';
 import 'package:rainwater_calculator/services/auth_service.dart';
 import 'package:rainwater_calculator/services/session_manager.dart';
 import 'package:rainwater_calculator/utils/credential_hasher.dart';
+import 'package:rainwater_calculator/utils/csv_exporter.dart';
 import 'package:rainwater_calculator/utils/dependency_manager.dart';
 import 'package:rainwater_calculator/utils/schedule_analyzer.dart';
 import 'package:rainwater_calculator/utils/validators.dart';
@@ -537,6 +538,41 @@ void main() {
     });
   });
 
+  group('CsvExporter', () {
+    test('escapes RFC 4180 special chars and exports rooms, jobs, and timeline CSV', () {
+      expect(CsvExporter.escapeCell('plain'), 'plain');
+      expect(CsvExporter.escapeCell('a,b'), '"a,b"');
+      expect(CsvExporter.escapeCell('say "hi"'), '"say ""hi"""');
+      expect(CsvExporter.escapeCell('line1\nline2'), '"line1\nline2"');
+
+      final controller = ProjectController();
+      final roomsCsv = CsvExporter.exportRooms(controller.rooms);
+      expect(roomsCsv.startsWith('ID,Name,Category,Description,AreaSqFt,Status,ProgressPct,Budget,Spent,Remaining'), isTrue);
+      expect(roomsCsv.split('\n').length, controller.rooms.length + 1);
+      expect(roomsCsv, contains('Living Room'));
+
+      final jobsCsv = CsvExporter.exportJobs(controller.jobs);
+      expect(jobsCsv.startsWith('ID,JobName,Room,Category,Description,Contractor,Priority,Status,StartDate,Deadline,Budget,ActualCost,DependsOn'), isTrue);
+      expect(jobsCsv.split('\n').length, controller.jobs.length + 1);
+      expect(jobsCsv, contains('Install gutter leaf guards'));
+
+      final timelineCsv = CsvExporter.exportTimeline(
+        jobs: controller.jobs,
+        milestones: controller.milestones,
+        referenceDate: DateTime(2027, 1, 10),
+      );
+      expect(timelineCsv.startsWith('RecordType,ID,Title,'), isTrue);
+      expect(timelineCsv, contains('Task,'));
+      expect(timelineCsv, contains('Milestone,'));
+      expect(
+        timelineCsv.split('\n').length,
+        controller.jobs.length + controller.milestones.length + 1,
+      );
+
+      controller.dispose();
+    });
+  });
+
   group('AuthService & SessionManager', () {
     test('stores only salted password hashes and locks out repeated failures', () async {
       final service = AuthService(
@@ -675,6 +711,26 @@ void main() {
         );
         await tester.pumpAndSettle();
       }
+
+      // Test Global Search across modules and CSV export dialog.
+      await tester.tap(find.byKey(const ValueKey('global_search_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Global Search'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('global_search_input')),
+        'gutter',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Install gutter leaf guards'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('global_search_export_csv_button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('csv_export_preview_text')), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
 
       // Navigate primary bottom bar tabs.
       await tapBottomTab('Rooms');

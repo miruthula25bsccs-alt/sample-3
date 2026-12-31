@@ -2,9 +2,20 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/project_models.dart';
 import '../providers/project_controller.dart';
+import '../utils/csv_exporter.dart';
 import '../widgets/summary_ui.dart';
 import 'room_detail_screen.dart';
 import 'room_form_screen.dart';
+
+enum _RoomSort {
+  nameAsc(label: 'Name (A–Z)'),
+  budgetDesc(label: 'Budget (High–Low)'),
+  progressDesc(label: 'Progress (High–Low)'),
+  remainingDesc(label: 'Remaining (High–Low)');
+
+  const _RoomSort({required this.label});
+  final String label;
+}
 
 class RoomsScreen extends StatefulWidget {
   const RoomsScreen({
@@ -24,6 +35,8 @@ class _RoomsScreenState extends State<RoomsScreen> {
   final _searchController = TextEditingController();
   String _searchQuery = '';
   RoomStatus? _filter;
+  String? _categoryFilter;
+  _RoomSort _sort = _RoomSort.nameAsc;
 
   @override
   void dispose() {
@@ -127,11 +140,25 @@ class _RoomsScreenState extends State<RoomsScreen> {
 
     final rooms = allRooms.where((r) {
       if (_filter != null && r.status != _filter) return false;
+      if (_categoryFilter != null && r.category != _categoryFilter) return false;
       if (query.isEmpty) return true;
       return r.name.toLowerCase().contains(query) ||
           r.category.toLowerCase().contains(query) ||
           r.description.toLowerCase().contains(query);
     }).toList();
+
+    switch (_sort) {
+      case _RoomSort.nameAsc:
+        rooms.sort((a, b) => a.name.compareTo(b.name));
+      case _RoomSort.budgetDesc:
+        rooms.sort((a, b) => b.allocatedBudget.compareTo(a.allocatedBudget));
+      case _RoomSort.progressDesc:
+        rooms.sort((a, b) => b.progress.compareTo(a.progress));
+      case _RoomSort.remainingDesc:
+        rooms.sort((a, b) => b.remaining.compareTo(a.remaining));
+    }
+
+    final categories = allRooms.map((r) => r.category).toSet().toList()..sort();
 
     final totalAllocated =
         allRooms.fold<double>(0, (sum, r) => sum + r.allocatedBudget);
@@ -244,6 +271,50 @@ class _RoomsScreenState extends State<RoomsScreen> {
               ),
             ],
           ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            PopupMenuButton<String?>(
+              onSelected: (value) => setState(() => _categoryFilter = value),
+              itemBuilder: (context) => [
+                const PopupMenuItem(value: null, child: Text('All categories')),
+                for (final cat in categories)
+                  PopupMenuItem(value: cat, child: Text(cat)),
+              ],
+              child: Chip(
+                avatar: const Icon(Icons.category_outlined, size: 16),
+                label: Text(_categoryFilter ?? 'Category'),
+              ),
+            ),
+            PopupMenuButton<_RoomSort>(
+              key: const ValueKey('rooms_sort_button'),
+              onSelected: (value) => setState(() => _sort = value),
+              itemBuilder: (context) => [
+                for (final s in _RoomSort.values)
+                  PopupMenuItem(value: s, child: Text(s.label)),
+              ],
+              child: Chip(
+                avatar: const Icon(Icons.sort_rounded, size: 16),
+                label: Text(_sort.label),
+              ),
+            ),
+            ActionChip(
+              key: const ValueKey('rooms_export_csv_button'),
+              avatar: const Icon(Icons.download_outlined, size: 16),
+              label: const Text('Export CSV'),
+              onPressed: () => CsvExporter.showExportDialog(
+                context,
+                title: 'Export Rooms CSV',
+                filename: 'rooms.csv',
+                csvContent: CsvExporter.exportRooms(rooms),
+                recordCount: rooms.length,
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 16),
         for (final room in rooms) ...[

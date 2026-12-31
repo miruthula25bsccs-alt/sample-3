@@ -5,6 +5,7 @@ import '../providers/auth_controller.dart';
 import '../providers/project_controller.dart';
 import '../screens/calculator_screen.dart';
 import '../screens/dashboard_screen.dart';
+import '../screens/global_search_screen.dart';
 import '../screens/guide_screen.dart';
 import '../screens/history_screen.dart';
 import '../screens/jobs_screen.dart';
@@ -314,6 +315,17 @@ class _AppShellState extends State<AppShell> {
                 style: const TextStyle(fontWeight: FontWeight.w800),
               ),
               actions: [
+                IconButton(
+                  key: const ValueKey('global_search_button'),
+                  tooltip: 'Global search & export',
+                  onPressed: () => _pushTool(
+                    GlobalSearchScreen(
+                      projectController: widget.projectController,
+                      onNavigateSection: _selectSection,
+                    ),
+                  ),
+                  icon: const Icon(Icons.search_rounded),
+                ),
                 IconButton(
                   key: const ValueKey('dashboard_account_button'),
                   tooltip: 'Account & session',
