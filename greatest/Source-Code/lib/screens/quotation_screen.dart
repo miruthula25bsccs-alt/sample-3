@@ -5,6 +5,7 @@ import '../providers/project_controller.dart';
 import '../widgets/summary_ui.dart';
 import 'quotation_detail_screen.dart';
 import 'quotation_form_screen.dart';
+import 'quote_comparison_screen.dart';
 
 class QuotationScreen extends StatefulWidget {
   const QuotationScreen({
@@ -168,6 +169,26 @@ class _QuotationScreenState extends State<QuotationScreen> {
           ],
         ),
         const SizedBox(height: 16),
+        if (allQuotes.length >= 2) ...[
+          SizedBox(
+            height: 46,
+            child: OutlinedButton.icon(
+              key: const ValueKey('quotations_compare_button'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => QuoteComparisonScreen(
+                    projectController: controller,
+                  ),
+                ),
+              ),
+              icon: const Icon(Icons.compare_arrows_rounded),
+              label: Text(
+                'Compare ${allQuotes.length} quotations side by side',
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         Row(
           children: [
             Expanded(

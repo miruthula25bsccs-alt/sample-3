@@ -14,6 +14,7 @@ import 'package:rainwater_calculator/services/session_manager.dart';
 import 'package:rainwater_calculator/utils/credential_hasher.dart';
 import 'package:rainwater_calculator/utils/csv_exporter.dart';
 import 'package:rainwater_calculator/utils/dependency_manager.dart';
+import 'package:rainwater_calculator/utils/quote_comparator.dart';
 import 'package:rainwater_calculator/utils/schedule_analyzer.dart';
 import 'package:rainwater_calculator/utils/validators.dart';
 import 'package:rainwater_calculator/widgets/auth_guard.dart';
@@ -673,6 +674,35 @@ void main() {
     });
   });
 
+  group('QuoteComparator', () {
+    test('identifies lowest quote, spread, and positive/negative budget difference', () {
+      final controller = ProjectController();
+      final result = QuoteComparator.compare(
+        quotes: controller.quotations,
+        referenceBudget: 5000,
+      );
+
+      // Seeded totals: q1=7200, q2=3450, q3=5100, q4=2800.
+      expect(result.lowestEntry?.quote.id, 'q4');
+      expect(result.highestEntry?.quote.id, 'q1');
+      expect(result.spread, 4400);
+
+      final q4Entry = result.entries.firstWhere((e) => e.quote.id == 'q4');
+      expect(q4Entry.isLowest, isTrue);
+      expect(q4Entry.deltaFromLowest, 0);
+      expect(q4Entry.budgetDifference, 2200);
+      expect(q4Entry.isWithinBudget, isTrue);
+
+      final q1Entry = result.entries.firstWhere((e) => e.quote.id == 'q1');
+      expect(q1Entry.isHighest, isTrue);
+      expect(q1Entry.deltaFromLowest, 4400);
+      expect(q1Entry.budgetDifference, -2200);
+      expect(q1Entry.isWithinBudget, isFalse);
+
+      controller.dispose();
+    });
+  });
+
   group('AuthService & SessionManager', () {
     test('stores only salted password hashes and locks out repeated failures', () async {
       final service = AuthService(
@@ -1042,6 +1072,21 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('quote_confirm_delete_button')));
       await tester.pumpAndSettle();
       expect(find.text('ClearDrop Contractors'), findsNothing);
+
+      // Open side-by-side Quote Comparison screen.
+      await tester.tap(find.byKey(const ValueKey('quotations_compare_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Compare Quotations'), findsOneWidget);
+      expect(find.byKey(const ValueKey('compare_lowest_banner')), findsOneWidget);
+      expect(find.byKey(const ValueKey('compare_side_by_side_table')), findsOneWidget);
+      expect(find.text('Total cost'), findsOneWidget);
+      expect(find.text('Budget difference'), findsOneWidget);
+      expect(find.text('Labour cost'), findsOneWidget);
+      expect(find.text('Material cost'), findsOneWidget);
+      expect(find.text('Exclusions'), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
 
       await tapBottomTab('More');
       await tester.tap(find.byKey(const ValueKey('more_nav_payments')));
