@@ -283,7 +283,32 @@ class RoomItem {
   }
 }
 
-enum JobStatus { pending, inProgress, completed }
+enum JobStatus {
+  planned(label: 'Planned', icon: Icons.edit_calendar_outlined),
+  quoted(label: 'Quoted', icon: Icons.request_quote_outlined),
+  inProgress(label: 'In progress', icon: Icons.autorenew_rounded),
+  blocked(label: 'Blocked', icon: Icons.block_rounded),
+  done(label: 'Done', icon: Icons.check_circle_outline_rounded);
+
+  const JobStatus({
+    required this.label,
+    required this.icon,
+  });
+
+  final String label;
+  final IconData icon;
+
+  /// Parses current and legacy status names (`pending` -> `planned`,
+  /// `completed` -> `done`) so older saved snapshots remain readable.
+  static JobStatus fromString(Object? raw) {
+    if (raw == 'pending') return JobStatus.planned;
+    if (raw == 'completed') return JobStatus.done;
+    for (final status in JobStatus.values) {
+      if (status.name == raw) return status;
+    }
+    return JobStatus.planned;
+  }
+}
 
 enum JobPriority { low, medium, high }
 
@@ -292,31 +317,75 @@ class JobItem {
     required this.id,
     required this.title,
     required this.roomName,
+    this.category = 'General',
+    this.description = '',
     required this.assignee,
     required this.priority,
     required this.status,
     required this.dueDate,
+    this.startDate,
+    this.deadline,
     required this.estimatedCost,
     required this.actualCost,
   });
 
+  static const List<String> defaultCategories = <String>[
+    'Plumbing',
+    'Electrical',
+    'Painting',
+    'Roofing',
+    'Flooring',
+    'Waterproofing',
+    'Carpentry',
+    'General',
+  ];
+
   final String id;
   final String title;
   final String roomName;
+  final String category;
+  final String description;
   final String assignee;
   final JobPriority priority;
   final JobStatus status;
   final String dueDate;
+  final DateTime? startDate;
+  final DateTime? deadline;
   final double estimatedCost;
   final double actualCost;
+
+  String get jobName => title;
+  String get contractor => assignee;
+  double get budget => estimatedCost;
+  bool get isDone => status == JobStatus.done;
+
+  bool get isOverdue {
+    if (isDone || deadline == null) return false;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final due = DateTime(deadline!.year, deadline!.month, deadline!.day);
+    return due.isBefore(today);
+  }
+
+  String get deadlineDisplay {
+    if (deadline == null) return dueDate;
+    final y = deadline!.year.toString().padLeft(4, '0');
+    final m = deadline!.month.toString().padLeft(2, '0');
+    final d = deadline!.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
 
   JobItem copyWith({
     String? title,
     String? roomName,
+    String? category,
+    String? description,
     String? assignee,
     JobPriority? priority,
     JobStatus? status,
     String? dueDate,
+    DateTime? startDate,
+    DateTime? deadline,
     double? estimatedCost,
     double? actualCost,
   }) {
@@ -324,10 +393,14 @@ class JobItem {
       id: id,
       title: title ?? this.title,
       roomName: roomName ?? this.roomName,
+      category: category ?? this.category,
+      description: description ?? this.description,
       assignee: assignee ?? this.assignee,
       priority: priority ?? this.priority,
       status: status ?? this.status,
       dueDate: dueDate ?? this.dueDate,
+      startDate: startDate ?? this.startDate,
+      deadline: deadline ?? this.deadline,
       estimatedCost: estimatedCost ?? this.estimatedCost,
       actualCost: actualCost ?? this.actualCost,
     );
@@ -337,10 +410,14 @@ class JobItem {
         'id': id,
         'title': title,
         'roomName': roomName,
+        'category': category,
+        'description': description,
         'assignee': assignee,
         'priority': priority.name,
         'status': status.name,
         'dueDate': dueDate,
+        if (startDate != null) 'startDate': startDate!.toIso8601String(),
+        if (deadline != null) 'deadline': deadline!.toIso8601String(),
         'estimatedCost': estimatedCost,
         'actualCost': actualCost,
       };
@@ -350,8 +427,12 @@ class JobItem {
     final id = raw['id'];
     final title = raw['title'];
     final roomName = raw['roomName'];
+    final categoryRaw = raw['category'];
+    final descriptionRaw = raw['description'];
     final assignee = raw['assignee'];
     final dueDate = raw['dueDate'];
+    final startRaw = raw['startDate'];
+    final deadlineRaw = raw['deadline'];
     final estRaw = raw['estimatedCost'];
     final actRaw = raw['actualCost'];
 
@@ -370,19 +451,22 @@ class JobItem {
       (p) => p.name == raw['priority'],
       orElse: () => JobPriority.medium,
     );
-    final status = JobStatus.values.firstWhere(
-      (s) => s.name == raw['status'],
-      orElse: () => JobStatus.pending,
-    );
+    final status = JobStatus.fromString(raw['status']);
 
     return JobItem(
       id: id,
       title: title,
       roomName: roomName,
+      category: categoryRaw is String && categoryRaw.isNotEmpty
+          ? categoryRaw
+          : 'General',
+      description: descriptionRaw is String ? descriptionRaw : '',
       assignee: assignee,
       priority: priority,
       status: status,
       dueDate: dueDate,
+      startDate: startRaw is String ? DateTime.tryParse(startRaw) : null,
+      deadline: deadlineRaw is String ? DateTime.tryParse(deadlineRaw) : null,
       estimatedCost: estRaw.toDouble(),
       actualCost: actRaw.toDouble(),
     );

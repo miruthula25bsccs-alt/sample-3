@@ -179,4 +179,55 @@ abstract final class Validators {
     }
     return null;
   }
+
+  static String? jobName(String? value) {
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      return 'Please enter a job name';
+    }
+    if (trimmed.length < 3) {
+      return 'Job name must be at least 3 characters';
+    }
+    if (trimmed.length > 80) {
+      return 'Job name must be at most 80 characters';
+    }
+    return null;
+  }
+
+  static String? jobDescription(String? value) {
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.length > 400) {
+      return 'Description must be at most 400 characters';
+    }
+    return null;
+  }
+
+  static String? jobContractor(String? value) {
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      return 'Please enter a contractor name';
+    }
+    if (trimmed.length < 2) {
+      return 'Contractor name must be at least 2 characters';
+    }
+    if (trimmed.length > 60) {
+      return 'Contractor name must be at most 60 characters';
+    }
+    return null;
+  }
+
+  static String? jobBudget(String? value) {
+    final sanitized = (value ?? '').trim().replaceAll(',', '');
+    if (sanitized.isEmpty) {
+      return 'Please enter a job budget';
+    }
+    final parsed = double.tryParse(sanitized);
+    if (parsed == null || !parsed.isFinite) {
+      return 'Please enter a valid number';
+    }
+    if (parsed <= 0) {
+      return 'Budget must be greater than zero';
+    }
+    return null;
+  }
 }

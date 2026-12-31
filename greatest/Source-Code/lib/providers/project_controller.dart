@@ -463,6 +463,163 @@ class ProjectController extends ChangeNotifier {
     return true;
   }
 
+  JobItem? getJobById(String id) {
+    for (final j in _jobs) {
+      if (j.id == id) return j;
+    }
+    return null;
+  }
+
+  /// Creates a new job record and persists changes locally.
+  Future<JobItem> createJob({
+    required String title,
+    required String roomName,
+    required String category,
+    required String description,
+    required String contractor,
+    required double budget,
+    double actualCost = 0,
+    required DateTime startDate,
+    required DateTime deadline,
+    required JobStatus status,
+    JobPriority priority = JobPriority.medium,
+  }) async {
+    final cleanTitle = title.trim();
+    final cleanRoom = roomName.trim();
+    final cleanCategory = category.trim();
+    final cleanContractor = contractor.trim();
+
+    if (cleanTitle.isEmpty) {
+      throw ArgumentError.value(title, 'title', 'Job name is required.');
+    }
+    if (!budget.isFinite || budget <= 0) {
+      throw ArgumentError.value(
+        budget,
+        'budget',
+        'Job budget must be greater than zero.',
+      );
+    }
+    final start = DateTime(startDate.year, startDate.month, startDate.day);
+    final end = DateTime(deadline.year, deadline.month, deadline.day);
+    if (end.isBefore(start)) {
+      throw ArgumentError('Deadline cannot be before start date.');
+    }
+
+    _idCounter += 1;
+    final job = JobItem(
+      id: 'job_${DateTime.now().microsecondsSinceEpoch}_$_idCounter',
+      title: cleanTitle,
+      roomName: cleanRoom.isEmpty ? 'General' : cleanRoom,
+      category: cleanCategory.isEmpty ? 'General' : cleanCategory,
+      description: description.trim(),
+      assignee: cleanContractor,
+      priority: priority,
+      status: status,
+      dueDate: _formatShortDate(end),
+      startDate: start,
+      deadline: end,
+      estimatedCost: budget,
+      actualCost: actualCost < 0 ? 0 : actualCost,
+    );
+
+    _jobs = [job, ..._jobs];
+    _recordChange('job', job.id, 'create');
+    _safeNotify();
+    await _persistWorkspace();
+    return job;
+  }
+
+  /// Updates an existing job record and persists changes locally.
+  Future<JobItem?> updateJob(JobItem updated) async {
+    final index = _jobs.indexWhere((j) => j.id == updated.id);
+    if (index == -1) return null;
+
+    if (updated.title.trim().isEmpty) {
+      throw ArgumentError.value(updated.title, 'title', 'Job name is required.');
+    }
+    if (!updated.estimatedCost.isFinite || updated.estimatedCost <= 0) {
+      throw ArgumentError.value(
+        updated.estimatedCost,
+        'estimatedCost',
+        'Job budget must be greater than zero.',
+      );
+    }
+
+    DateTime? start;
+    DateTime? end;
+    if (updated.startDate != null) {
+      start = DateTime(
+        updated.startDate!.year,
+        updated.startDate!.month,
+        updated.startDate!.day,
+      );
+    }
+    if (updated.deadline != null) {
+      end = DateTime(
+        updated.deadline!.year,
+        updated.deadline!.month,
+        updated.deadline!.day,
+      );
+    }
+    if (start != null && end != null && end.isBefore(start)) {
+      throw ArgumentError('Deadline cannot be before start date.');
+    }
+
+    final normalized = updated.copyWith(
+      title: updated.title.trim(),
+      roomName: updated.roomName.trim().isEmpty
+          ? 'General'
+          : updated.roomName.trim(),
+      category: updated.category.trim().isEmpty
+          ? 'General'
+          : updated.category.trim(),
+      description: updated.description.trim(),
+      assignee: updated.assignee.trim(),
+      startDate: start,
+      deadline: end,
+      dueDate: end != null ? _formatShortDate(end) : updated.dueDate,
+      actualCost: updated.actualCost < 0 ? 0 : updated.actualCost,
+    );
+
+    final nextJobs = List<JobItem>.from(_jobs);
+    nextJobs[index] = normalized;
+    _jobs = nextJobs;
+
+    _recordChange('job', normalized.id, 'update');
+    _safeNotify();
+    await _persistWorkspace();
+    return normalized;
+  }
+
+  /// Sets a job's status across Planned, Quoted, In progress, Blocked, or Done.
+  Future<JobItem?> setJobStatus(String jobId, JobStatus status) async {
+    final current = getJobById(jobId);
+    if (current == null) return null;
+    return updateJob(current.copyWith(status: status));
+  }
+
+  /// Deletes a job record by id and persists changes locally.
+  Future<bool> deleteJob(String id) async {
+    final index = _jobs.indexWhere((j) => j.id == id);
+    if (index == -1) return false;
+
+    final nextJobs = List<JobItem>.from(_jobs)..removeAt(index);
+    _jobs = nextJobs;
+    _recordChange('job', id, 'delete');
+    _safeNotify();
+    await _persistWorkspace();
+    return true;
+  }
+
+  static String _formatShortDate(DateTime date) {
+    const months = <String>[
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final day = date.day.toString().padLeft(2, '0');
+    return '${months[date.month - 1]} $day';
+  }
+
   ProjectSummary get summary {
     final roomBudgetTotal = _rooms.fold<double>(
       0,
@@ -484,7 +641,7 @@ class ProjectController extends ChangeNotifier {
         totalBudget <= 0 ? 0.0 : (totalCommitted / totalBudget).clamp(0.0, 1.5);
 
     final completedJobs =
-        _jobs.where((j) => j.status == JobStatus.completed).length;
+        _jobs.where((j) => j.status == JobStatus.done).length;
     final roomProgressAvg = _rooms.isEmpty
         ? 0.0
         : _rooms.fold<double>(0, (sum, r) => sum + r.progress) / _rooms.length;
@@ -555,9 +712,9 @@ class ProjectController extends ChangeNotifier {
     final index = _jobs.indexWhere((j) => j.id == jobId);
     if (index == -1) return;
     final current = _jobs[index];
-    final nextStatus = current.status == JobStatus.completed
+    final nextStatus = current.status == JobStatus.done
         ? JobStatus.inProgress
-        : JobStatus.completed;
+        : JobStatus.done;
     final next = List<JobItem>.from(_jobs);
     next[index] = current.copyWith(status: nextStatus);
     _jobs = next;
@@ -761,15 +918,19 @@ class ProjectController extends ChangeNotifier {
         ),
       ];
 
-  static List<JobItem> _seedJobs() => const [
+  static List<JobItem> _seedJobs() => [
         JobItem(
           id: 'j1',
           title: 'Install gutter leaf guards',
           roomName: 'Roof & Harvest Tank',
+          category: 'Roofing',
+          description: 'Fit stainless mesh leaf guards across all main roof gutters.',
           assignee: 'Arjun M.',
           priority: JobPriority.high,
           status: JobStatus.inProgress,
           dueDate: 'Jan 04',
+          startDate: DateTime(2026, 12, 27),
+          deadline: DateTime(2027, 1, 4),
           estimatedCost: 1400,
           actualCost: 1250,
         ),
@@ -777,10 +938,14 @@ class ProjectController extends ChangeNotifier {
           id: 'j2',
           title: 'Mount recessed LED ceiling lights',
           roomName: 'Living Room',
+          category: 'Electrical',
+          description: 'Install 12 warm dimmable LED downlights with clean ceiling trim.',
           assignee: 'Priya S.',
           priority: JobPriority.medium,
-          status: JobStatus.completed,
+          status: JobStatus.done,
           dueDate: 'Dec 28',
+          startDate: DateTime(2026, 12, 18),
+          deadline: DateTime(2026, 12, 28),
           estimatedCost: 2200,
           actualCost: 2100,
         ),
@@ -788,10 +953,14 @@ class ProjectController extends ChangeNotifier {
           id: 'j3',
           title: 'Seal countertop splashback',
           roomName: 'Kitchen',
+          category: 'Waterproofing',
+          description: 'Apply mold-resistant silicone seal around backsplash and sink edge.',
           assignee: 'Rohan K.',
           priority: JobPriority.medium,
-          status: JobStatus.completed,
+          status: JobStatus.done,
           dueDate: 'Dec 29',
+          startDate: DateTime(2026, 12, 24),
+          deadline: DateTime(2026, 12, 29),
           estimatedCost: 1100,
           actualCost: 1050,
         ),
@@ -799,10 +968,14 @@ class ProjectController extends ChangeNotifier {
           id: 'j4',
           title: 'Pressure-test rainwater storage tank',
           roomName: 'Roof & Harvest Tank',
+          category: 'Plumbing',
+          description: 'Run full fill and leak test on the 5,000L tank and overflow line.',
           assignee: 'Arjun M.',
           priority: JobPriority.high,
-          status: JobStatus.pending,
+          status: JobStatus.blocked,
           dueDate: 'Jan 08',
+          startDate: DateTime(2027, 1, 2),
+          deadline: DateTime(2027, 1, 8),
           estimatedCost: 1900,
           actualCost: 0,
         ),
@@ -810,10 +983,14 @@ class ProjectController extends ChangeNotifier {
           id: 'j5',
           title: 'Final coat matte wall paint',
           roomName: 'Primary Bedroom',
+          category: 'Painting',
+          description: 'Complete second coat of low-VOC matte emulsion and edge touch-ups.',
           assignee: 'Neha D.',
           priority: JobPriority.low,
-          status: JobStatus.completed,
+          status: JobStatus.done,
           dueDate: 'Dec 22',
+          startDate: DateTime(2026, 12, 12),
+          deadline: DateTime(2026, 12, 22),
           estimatedCost: 1600,
           actualCost: 1580,
         ),
@@ -821,10 +998,14 @@ class ProjectController extends ChangeNotifier {
           id: 'j6',
           title: 'Waterproof shower floor membrane',
           roomName: 'Bathroom',
+          category: 'Waterproofing',
+          description: 'Lay two-coat elastomeric membrane before anti-slip porcelain tiling.',
           assignee: 'Rohan K.',
           priority: JobPriority.high,
-          status: JobStatus.pending,
+          status: JobStatus.quoted,
           dueDate: 'Jan 12',
+          startDate: DateTime(2027, 1, 6),
+          deadline: DateTime(2027, 1, 12),
           estimatedCost: 2100,
           actualCost: 0,
         ),
@@ -832,10 +1013,14 @@ class ProjectController extends ChangeNotifier {
           id: 'j7',
           title: 'Install smart thermostat & sensor',
           roomName: 'Living Room',
+          category: 'Electrical',
+          description: 'Wire controller and calibrate room temperature and humidity sensor.',
           assignee: 'Priya S.',
           priority: JobPriority.low,
-          status: JobStatus.completed,
+          status: JobStatus.done,
           dueDate: 'Dec 26',
+          startDate: DateTime(2026, 12, 22),
+          deadline: DateTime(2026, 12, 26),
           estimatedCost: 650,
           actualCost: 620,
         ),

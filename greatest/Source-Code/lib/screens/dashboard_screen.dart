@@ -546,7 +546,7 @@ class DashboardScreen extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final upcoming = controller.jobs
-        .where((j) => j.status != JobStatus.completed)
+        .where((j) => j.status != JobStatus.done)
         .take(3)
         .toList();
 
@@ -578,7 +578,7 @@ class DashboardScreen extends StatelessWidget {
                       ListTile(
                         contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                         leading: Checkbox(
-                          value: upcoming[i].status == JobStatus.completed,
+                          value: upcoming[i].status == JobStatus.done,
                           onChanged: (_) =>
                               controller.toggleJobCompletion(upcoming[i].id),
                           shape: RoundedRectangleBorder(

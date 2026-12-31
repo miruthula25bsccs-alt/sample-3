@@ -190,7 +190,7 @@ void main() {
       await restored.initialize();
       expect(restored.currency, AppCurrency.eur);
       expect(restored.themeMode, ThemeMode.dark);
-      expect(restored.jobs.firstWhere((j) => j.id == 'j1').status, JobStatus.completed);
+      expect(restored.jobs.firstWhere((j) => j.id == 'j1').status, JobStatus.done);
       expect(restored.shoppingItems.firstWhere((s) => s.id == 's2').isPurchased, isTrue);
       expect(
         restored.quotations.firstWhere((q) => q.id == 'q2').status,
@@ -294,6 +294,79 @@ void main() {
       expect(deleted, isTrue);
       expect(reloaded.rooms.length, 5);
       expect(reloaded.getRoomById(created.id), isNull);
+
+      controller.dispose();
+      reloaded.dispose();
+    });
+
+    test('supports full job CRUD with 5 statuses, legacy status migration, and persistence', () async {
+      final controller = ProjectController();
+      expect(controller.jobs.length, 7);
+
+      // Legacy status migration (`pending` -> `planned`, `completed` -> `done`).
+      expect(JobStatus.fromString('pending'), JobStatus.planned);
+      expect(JobStatus.fromString('completed'), JobStatus.done);
+      expect(JobStatus.fromString('quoted'), JobStatus.quoted);
+      expect(JobStatus.fromString('blocked'), JobStatus.blocked);
+      expect(JobStatus.fromString('inProgress'), JobStatus.inProgress);
+
+      // Job validators.
+      expect(Validators.jobName(''), isNotNull);
+      expect(Validators.jobContractor(''), isNotNull);
+      expect(Validators.jobBudget('0'), isNotNull);
+
+      // Create job.
+      final created = await controller.createJob(
+        title: 'Install pressure booster pump',
+        roomName: 'Roof & Harvest Tank',
+        category: 'Plumbing',
+        description: 'Add 0.5HP booster pump with auto pressure cutoff.',
+        contractor: 'AquaFlow Crew',
+        budget: 4200,
+        actualCost: 500,
+        startDate: DateTime(2027, 1, 10),
+        deadline: DateTime(2027, 1, 18),
+        status: JobStatus.planned,
+        priority: JobPriority.high,
+      );
+      expect(controller.jobs.length, 8);
+      expect(created.status, JobStatus.planned);
+
+      // Cycle through Quoted -> In progress -> Blocked -> Done.
+      final quoted = await controller.setJobStatus(created.id, JobStatus.quoted);
+      expect(quoted?.status, JobStatus.quoted);
+      final inProg =
+          await controller.setJobStatus(created.id, JobStatus.inProgress);
+      expect(inProg?.status, JobStatus.inProgress);
+      final blocked =
+          await controller.setJobStatus(created.id, JobStatus.blocked);
+      expect(blocked?.status, JobStatus.blocked);
+      final done = await controller.setJobStatus(created.id, JobStatus.done);
+      expect(done?.status, JobStatus.done);
+      expect(done?.isDone, isTrue);
+
+      // Edit & persist across fresh controller.
+      final updated = await controller.updateJob(
+        done!.copyWith(
+          title: 'Install smart booster pump',
+          estimatedCost: 4600,
+        ),
+      );
+      expect(updated?.title, 'Install smart booster pump');
+      expect(updated?.estimatedCost, 4600);
+
+      final reloaded = ProjectController();
+      await reloaded.initialize();
+      expect(
+        reloaded.jobs.any((j) => j.title == 'Install smart booster pump'),
+        isTrue,
+      );
+
+      // Delete.
+      final deleted = await reloaded.deleteJob(created.id);
+      expect(deleted, isTrue);
+      expect(reloaded.jobs.length, 7);
+      expect(reloaded.getJobById(created.id), isNull);
 
       controller.dispose();
       reloaded.dispose();
@@ -513,6 +586,69 @@ void main() {
 
       await tapBottomTab('Jobs');
       expect(find.text('Install gutter leaf guards'), findsOneWidget);
+
+      // Exercise Job CRUD: create -> view -> change status -> edit -> delete.
+      await tester.tap(find.byKey(const ValueKey('jobs_create_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('job_name_field')),
+        'Fit overflow valve',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('job_description_field')),
+        'Connect brass overflow valve to garden recharge line.',
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('job_contractor_field')),
+        200,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('job_contractor_field')),
+        'Vikram P.',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('job_budget_field')),
+        '950',
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('job_save_button')),
+        200,
+      );
+      await tester.tap(find.byKey(const ValueKey('job_save_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Fit overflow valve'), findsOneWidget);
+
+      await tester.tap(find.text('Fit overflow valve'));
+      await tester.pumpAndSettle();
+      expect(find.text('Job Details'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('job_detail_status_blocked')),
+        200,
+      );
+      await tester.tap(find.byKey(const ValueKey('job_detail_status_blocked')));
+      await tester.pumpAndSettle();
+      expect(find.text('Blocked'), findsWidgets);
+
+      await tester.tap(find.byKey(const ValueKey('job_detail_edit_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('job_name_field')),
+        'Fit brass overflow valve',
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('job_save_button')),
+        200,
+      );
+      await tester.tap(find.byKey(const ValueKey('job_save_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Fit brass overflow valve'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('job_detail_delete_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('job_confirm_delete_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Fit brass overflow valve'), findsNothing);
 
       await tapBottomTab('Timeline');
       expect(find.text('Schedule Progress'), findsOneWidget);
