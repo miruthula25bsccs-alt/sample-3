@@ -12,6 +12,7 @@ import 'package:rainwater_calculator/providers/project_controller.dart';
 import 'package:rainwater_calculator/services/auth_service.dart';
 import 'package:rainwater_calculator/services/session_manager.dart';
 import 'package:rainwater_calculator/utils/credential_hasher.dart';
+import 'package:rainwater_calculator/utils/schedule_analyzer.dart';
 import 'package:rainwater_calculator/utils/validators.dart';
 import 'package:rainwater_calculator/widgets/auth_guard.dart';
 
@@ -373,6 +374,63 @@ void main() {
     });
   });
 
+  group('ScheduleAnalyzer', () {
+    test('detects overdue tasks, contractor/room overlaps, and ignores done jobs', () {
+      final ref = DateTime(2027, 1, 10);
+      final jobs = [
+        JobItem(
+          id: 't1',
+          title: 'Overdue roof task',
+          roomName: 'Roof',
+          assignee: 'Arjun',
+          priority: JobPriority.high,
+          status: JobStatus.inProgress,
+          dueDate: 'Jan 05',
+          startDate: DateTime(2027, 1, 1),
+          deadline: DateTime(2027, 1, 5),
+          estimatedCost: 1000,
+          actualCost: 0,
+        ),
+        JobItem(
+          id: 't2',
+          title: 'Overlapping contractor task',
+          roomName: 'Garage',
+          assignee: 'Arjun',
+          priority: JobPriority.medium,
+          status: JobStatus.planned,
+          dueDate: 'Jan 12',
+          startDate: DateTime(2027, 1, 4),
+          deadline: DateTime(2027, 1, 12),
+          estimatedCost: 800,
+          actualCost: 0,
+        ),
+        JobItem(
+          id: 't3',
+          title: 'Completed roof task',
+          roomName: 'Roof',
+          assignee: 'Arjun',
+          priority: JobPriority.low,
+          status: JobStatus.done,
+          dueDate: 'Jan 03',
+          startDate: DateTime(2027, 1, 1),
+          deadline: DateTime(2027, 1, 3),
+          estimatedCost: 500,
+          actualCost: 500,
+        ),
+      ];
+
+      final report = ScheduleAnalyzer.analyze(jobs, referenceDate: ref);
+      expect(report.overdueJobs.length, 1);
+      expect(report.overdueJobs.first.id, 't1');
+      expect(report.conflicts.length, 1);
+      expect(report.conflicts.first.isContractorConflict, isTrue);
+      expect(report.conflicts.first.overlapDays, 2);
+      expect(report.conflictingJobIds, containsAll(['t1', 't2']));
+      expect(report.conflictingJobIds.contains('t3'), isFalse);
+      expect(report.totalDays, greaterThanOrEqualTo(7));
+    });
+  });
+
   group('AuthService & SessionManager', () {
     test('stores only salted password hashes and locks out repeated failures', () async {
       final service = AuthService(
@@ -652,6 +710,18 @@ void main() {
 
       await tapBottomTab('Timeline');
       expect(find.text('Schedule Progress'), findsOneWidget);
+      expect(find.byKey(const ValueKey('timeline_conflicts_banner')), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('timeline_view_toggle')),
+        200,
+      );
+      await tester.tap(find.text('Gantt Chart'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('timeline_gantt_scroll')), findsOneWidget);
+
+      await tester.tap(find.text('Chronological'));
+      await tester.pumpAndSettle();
 
       // Navigate remaining sections via More tab.
       await tapBottomTab('More');
