@@ -5,6 +5,7 @@ import '../providers/project_controller.dart';
 import '../utils/quote_comparator.dart';
 import '../widgets/summary_ui.dart';
 import 'quotation_detail_screen.dart';
+import 'quote_analysis_screen.dart';
 
 /// Side-by-side contractor quotation comparison displaying total cost, labour
 /// cost, material cost, exclusions, lowest quotation highlight, and budget
@@ -99,6 +100,19 @@ class _QuoteComparisonScreenState extends State<QuoteComparisonScreen> {
         return Scaffold(
           appBar: AppBar(
             title: const Text('Compare Quotations'),
+            actions: [
+              IconButton(
+                tooltip: 'Analyze quotes',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => QuoteAnalysisScreen(
+                      projectController: controller,
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.analytics_outlined),
+              ),
+            ],
           ),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(20, 14, 20, 32),

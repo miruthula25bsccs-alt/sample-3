@@ -43,6 +43,8 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
   late final TextEditingController _warrantyController;
 
   late List<QuotationLineItem> _workItems;
+  late List<QuotationAdjustmentItem> _optionalAddOns;
+  late List<QuotationAdjustmentItem> _allowances;
   late DateTime _validityDate;
   late QuotationStatus _status;
   bool _autoValidate = false;
@@ -89,6 +91,12 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
     _workItems = existing != null
         ? List<QuotationLineItem>.from(existing.workScopeItems)
         : <QuotationLineItem>[];
+    _optionalAddOns = existing != null
+        ? List<QuotationAdjustmentItem>.from(existing.optionalAddOns)
+        : <QuotationAdjustmentItem>[];
+    _allowances = existing != null
+        ? List<QuotationAdjustmentItem>.from(existing.allowances)
+        : <QuotationAdjustmentItem>[];
     _validityDate = existing?.validityDate ?? today.add(const Duration(days: 30));
     _status = existing?.status ?? QuotationStatus.pending;
 
@@ -308,6 +316,93 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
     }
   }
 
+  Future<void> _showAddAdjustmentDialog({required bool isAddOn}) async {
+    final labelCtrl = TextEditingController();
+    final amountCtrl = TextEditingController();
+    final key = GlobalKey<FormState>();
+
+    final created = await showDialog<QuotationAdjustmentItem>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(isAddOn ? 'Add optional add-on' : 'Add allowance'),
+        content: Form(
+          key: key,
+          child: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: labelCtrl,
+                  textCapitalization: TextCapitalization.sentences,
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Enter label' : null,
+                  decoration: InputDecoration(
+                    labelText: isAddOn ? 'Add-on name' : 'Allowance name',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: amountCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  validator: (v) {
+                    final parsed = double.tryParse(
+                      (v ?? '').trim().replaceAll(',', ''),
+                    );
+                    if (parsed == null || parsed < 0) return 'Enter amount';
+                    return null;
+                  },
+                  decoration: InputDecoration(
+                    labelText:
+                        'Amount (${widget.projectController.currency.code})',
+                    prefixText: '${widget.projectController.currency.symbol} ',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (!(key.currentState?.validate() ?? false)) return;
+              Navigator.of(context).pop(
+                QuotationAdjustmentItem(
+                  label: labelCtrl.text.trim(),
+                  amount: double.parse(
+                    amountCtrl.text.trim().replaceAll(',', ''),
+                  ),
+                  included: !isAddOn,
+                ),
+              );
+            },
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+
+    labelCtrl.dispose();
+    amountCtrl.dispose();
+
+    if (created != null && mounted) {
+      setState(() {
+        if (isAddOn) {
+          _optionalAddOns.add(created);
+        } else {
+          _allowances.add(created);
+        }
+      });
+    }
+  }
+
   Future<void> _handleSave() async {
     if (_isSaving) return;
     FocusScope.of(context).unfocus();
@@ -346,6 +441,8 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
           depositAmount: _depositAmount,
           validityDate: _validityDate,
           status: _status,
+          optionalAddOns: _optionalAddOns,
+          allowances: _allowances,
         ),
       );
     } else {
@@ -366,6 +463,8 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
         warranty: _warrantyController.text,
         depositAmount: _depositAmount,
         validityDate: _validityDate,
+        optionalAddOns: _optionalAddOns,
+        allowances: _allowances,
         status: _status,
       );
     }
@@ -741,6 +840,93 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
                     label: 'Balance after deposit',
                     value: formatMoney(_balanceDue),
                   ),
+                  const Divider(height: 24),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Optional Add-ons',
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: _isSaving
+                            ? null
+                            : () => _showAddAdjustmentDialog(isAddOn: true),
+                        icon: const Icon(Icons.add_rounded, size: 16),
+                        label: const Text('Add'),
+                      ),
+                    ],
+                  ),
+                  if (_optionalAddOns.isNotEmpty)
+                    for (var i = 0; i < _optionalAddOns.length; i++)
+                      Row(
+                        children: [
+                          Checkbox(
+                            value: _optionalAddOns[i].included,
+                            onChanged: _isSaving
+                                ? null
+                                : (v) => setState(() {
+                                      _optionalAddOns[i] = _optionalAddOns[i]
+                                          .copyWith(included: v ?? false);
+                                    }),
+                          ),
+                          Expanded(child: Text(_optionalAddOns[i].label)),
+                          Text(formatMoney(_optionalAddOns[i].amount)),
+                          IconButton(
+                            icon: Icon(
+                              Icons.close_rounded,
+                              size: 16,
+                              color: colors.error,
+                            ),
+                            onPressed: _isSaving
+                                ? null
+                                : () => setState(
+                                      () => _optionalAddOns.removeAt(i),
+                                    ),
+                          ),
+                        ],
+                      ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Allowances',
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: _isSaving
+                            ? null
+                            : () => _showAddAdjustmentDialog(isAddOn: false),
+                        icon: const Icon(Icons.add_rounded, size: 16),
+                        label: const Text('Add'),
+                      ),
+                    ],
+                  ),
+                  if (_allowances.isNotEmpty)
+                    for (var i = 0; i < _allowances.length; i++)
+                      Row(
+                        children: [
+                          const SizedBox(width: 12),
+                          Expanded(child: Text(_allowances[i].label)),
+                          Text(formatMoney(_allowances[i].amount)),
+                          IconButton(
+                            icon: Icon(
+                              Icons.close_rounded,
+                              size: 16,
+                              color: colors.error,
+                            ),
+                            onPressed: _isSaving
+                                ? null
+                                : () => setState(() => _allowances.removeAt(i)),
+                          ),
+                        ],
+                      ),
                 ],
               ),
             ),

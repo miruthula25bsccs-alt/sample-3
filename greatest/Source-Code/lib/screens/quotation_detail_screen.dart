@@ -337,6 +337,38 @@ class QuotationDetailScreen extends StatelessWidget {
                       label: 'Remaining balance',
                       value: formatMoney(quote.balanceAfterDeposit),
                     ),
+                    if (quote.optionalAddOns.isNotEmpty) ...[
+                      const Divider(height: 18),
+                      Text(
+                        'Optional Add-ons',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      for (final addOn in quote.optionalAddOns)
+                        _CostRow(
+                          label: addOn.included
+                              ? '${addOn.label} (included)'
+                              : '${addOn.label} (optional)',
+                          value: formatMoney(addOn.amount),
+                        ),
+                    ],
+                    if (quote.allowances.isNotEmpty) ...[
+                      const Divider(height: 18),
+                      Text(
+                        'Allowances',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      for (final allowance in quote.allowances)
+                        _CostRow(
+                          label: allowance.label,
+                          value: formatMoney(allowance.amount),
+                        ),
+                    ],
                   ],
                 ),
               ),

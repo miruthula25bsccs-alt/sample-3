@@ -655,6 +655,52 @@ class QuotationLineItem {
   }
 }
 
+/// Reusable entry for quotation optional add-ons and provisional allowances.
+class QuotationAdjustmentItem {
+  const QuotationAdjustmentItem({
+    required this.label,
+    required this.amount,
+    this.included = false,
+  });
+
+  final String label;
+  final double amount;
+  final bool included;
+
+  QuotationAdjustmentItem copyWith({
+    String? label,
+    double? amount,
+    bool? included,
+  }) {
+    return QuotationAdjustmentItem(
+      label: label ?? this.label,
+      amount: amount ?? this.amount,
+      included: included ?? this.included,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'label': label,
+        'amount': amount,
+        'included': included,
+      };
+
+  static QuotationAdjustmentItem? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final label = raw['label'];
+    final amountRaw = raw['amount'];
+    final includedRaw = raw['included'];
+    if (label is! String || label.trim().isEmpty || amountRaw is! num) {
+      return null;
+    }
+    return QuotationAdjustmentItem(
+      label: label.trim(),
+      amount: amountRaw.toDouble(),
+      included: includedRaw is bool ? includedRaw : false,
+    );
+  }
+}
+
 class QuotationItem {
   const QuotationItem({
     required this.id,
@@ -678,6 +724,8 @@ class QuotationItem {
     this.additionalFees = 0,
     this.warranty = '',
     this.depositAmount = 0,
+    this.optionalAddOns = const <QuotationAdjustmentItem>[],
+    this.allowances = const <QuotationAdjustmentItem>[],
   });
 
   final String id;
@@ -701,6 +749,18 @@ class QuotationItem {
   final double additionalFees;
   final String warranty;
   final double depositAmount;
+  final List<QuotationAdjustmentItem> optionalAddOns;
+  final List<QuotationAdjustmentItem> allowances;
+
+  double get selectedAddOnsTotal => optionalAddOns
+      .where((a) => a.included)
+      .fold<double>(0, (sum, a) => sum + a.amount);
+
+  double get allAddOnsTotal =>
+      optionalAddOns.fold<double>(0, (sum, a) => sum + a.amount);
+
+  double get allowancesTotal =>
+      allowances.fold<double>(0, (sum, a) => sum + a.amount);
 
   double get scopeItemsTotal =>
       workScopeItems.fold<double>(0, (sum, item) => sum + item.total);
@@ -767,6 +827,8 @@ class QuotationItem {
     double? additionalFees,
     String? warranty,
     double? depositAmount,
+    List<QuotationAdjustmentItem>? optionalAddOns,
+    List<QuotationAdjustmentItem>? allowances,
   }) {
     return QuotationItem(
       id: id,
@@ -790,6 +852,8 @@ class QuotationItem {
       additionalFees: additionalFees ?? this.additionalFees,
       warranty: warranty ?? this.warranty,
       depositAmount: depositAmount ?? this.depositAmount,
+      optionalAddOns: optionalAddOns ?? this.optionalAddOns,
+      allowances: allowances ?? this.allowances,
     );
   }
 
@@ -816,6 +880,8 @@ class QuotationItem {
         'additionalFees': additionalFees,
         'warranty': warranty,
         'depositAmount': depositAmount,
+        'optionalAddOns': optionalAddOns.map((e) => e.toJson()).toList(),
+        'allowances': allowances.map((e) => e.toJson()).toList(),
       };
 
   static QuotationItem? fromJson(Object? raw) {
@@ -870,6 +936,24 @@ class QuotationItem {
     final feesRaw = raw['additionalFees'];
     final warrantyRaw = raw['warranty'];
     final depositRaw = raw['depositAmount'];
+    final addOnsRaw = raw['optionalAddOns'];
+    final allowancesRaw = raw['allowances'];
+
+    final optionalAddOns = <QuotationAdjustmentItem>[];
+    if (addOnsRaw is List) {
+      for (final entry in addOnsRaw) {
+        final item = QuotationAdjustmentItem.fromJson(entry);
+        if (item != null) optionalAddOns.add(item);
+      }
+    }
+
+    final allowances = <QuotationAdjustmentItem>[];
+    if (allowancesRaw is List) {
+      for (final entry in allowancesRaw) {
+        final item = QuotationAdjustmentItem.fromJson(entry);
+        if (item != null) allowances.add(item);
+      }
+    }
 
     return QuotationItem(
       id: id,
@@ -894,6 +978,8 @@ class QuotationItem {
       additionalFees: feesRaw is num ? feesRaw.toDouble() : 0,
       warranty: warrantyRaw is String ? warrantyRaw : '',
       depositAmount: depositRaw is num ? depositRaw.toDouble() : 0,
+      optionalAddOns: optionalAddOns,
+      allowances: allowances,
     );
   }
 }

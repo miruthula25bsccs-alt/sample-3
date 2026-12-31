@@ -5,6 +5,7 @@ import '../providers/project_controller.dart';
 import '../widgets/summary_ui.dart';
 import 'quotation_detail_screen.dart';
 import 'quotation_form_screen.dart';
+import 'quote_analysis_screen.dart';
 import 'quote_comparison_screen.dart';
 
 class QuotationScreen extends StatefulWidget {
@@ -170,22 +171,44 @@ class _QuotationScreenState extends State<QuotationScreen> {
         ),
         const SizedBox(height: 16),
         if (allQuotes.length >= 2) ...[
-          SizedBox(
-            height: 46,
-            child: OutlinedButton.icon(
-              key: const ValueKey('quotations_compare_button'),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => QuoteComparisonScreen(
-                    projectController: controller,
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 46,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('quotations_compare_button'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => QuoteComparisonScreen(
+                          projectController: controller,
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.compare_arrows_rounded, size: 18),
+                    label: const Text('Compare'),
                   ),
                 ),
               ),
-              icon: const Icon(Icons.compare_arrows_rounded),
-              label: Text(
-                'Compare ${allQuotes.length} quotations side by side',
+              const SizedBox(width: 10),
+              Expanded(
+                child: SizedBox(
+                  height: 46,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('quotations_analyze_button'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => QuoteAnalysisScreen(
+                          projectController: controller,
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.analytics_outlined, size: 18),
+                    label: const Text('Analyze'),
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
           const SizedBox(height: 12),
         ],

@@ -968,6 +968,10 @@ class ProjectController extends ChangeNotifier {
     required String warranty,
     required double depositAmount,
     required DateTime validityDate,
+    List<QuotationAdjustmentItem> optionalAddOns =
+        const <QuotationAdjustmentItem>[],
+    List<QuotationAdjustmentItem> allowances =
+        const <QuotationAdjustmentItem>[],
     QuotationStatus status = QuotationStatus.draft,
   }) async {
     final cleanVendor = vendor.trim();
@@ -1025,6 +1029,12 @@ class ProjectController extends ChangeNotifier {
       additionalFees: safeFees,
       warranty: warranty.trim(),
       depositAmount: safeDeposit,
+      optionalAddOns: optionalAddOns
+          .where((a) => a.label.trim().isNotEmpty && a.amount >= 0)
+          .toList(),
+      allowances: allowances
+          .where((a) => a.label.trim().isNotEmpty && a.amount >= 0)
+          .toList(),
     );
 
     _quotations = [quote, ..._quotations];
@@ -1105,6 +1115,27 @@ class ProjectController extends ChangeNotifier {
     _safeNotify();
     await _persistWorkspace();
     return normalized;
+  }
+
+  /// Toggles whether an optional add-on on a quotation is included during
+  /// normalized cost analysis.
+  Future<void> toggleQuotationAddOn(String quotationId, int addOnIndex) async {
+    final index = _quotations.indexWhere((q) => q.id == quotationId);
+    if (index == -1) return;
+    final quote = _quotations[index];
+    if (addOnIndex < 0 || addOnIndex >= quote.optionalAddOns.length) return;
+
+    final nextAddOns = List<QuotationAdjustmentItem>.from(quote.optionalAddOns);
+    final current = nextAddOns[addOnIndex];
+    nextAddOns[addOnIndex] = current.copyWith(included: !current.included);
+
+    final nextQuotes = List<QuotationItem>.from(_quotations);
+    nextQuotes[index] = quote.copyWith(optionalAddOns: nextAddOns);
+    _quotations = nextQuotes;
+
+    _recordChange('quotation', quotationId, 'toggleAddOn:$addOnIndex');
+    _safeNotify();
+    await _persistWorkspace();
   }
 
   /// Deletes a quotation record by id and persists changes locally.
@@ -1521,6 +1552,24 @@ class ProjectController extends ChangeNotifier {
           additionalFees: 120,
           warranty: '5 years on tank, 2 years on workmanship',
           depositAmount: 2500,
+          optionalAddOns: const [
+            QuotationAdjustmentItem(
+              label: 'Smart tank level sensor',
+              amount: 320,
+              included: true,
+            ),
+            QuotationAdjustmentItem(
+              label: 'Extended 5-year service pack',
+              amount: 450,
+              included: false,
+            ),
+          ],
+          allowances: const [
+            QuotationAdjustmentItem(
+              label: 'Pipe rerouting allowance',
+              amount: 250,
+            ),
+          ],
         ),
         QuotationItem(
           id: 'q2',
@@ -1599,6 +1648,19 @@ class ProjectController extends ChangeNotifier {
           additionalFees: 150,
           warranty: '3 years waterproofing warranty',
           depositAmount: 1500,
+          optionalAddOns: const [
+            QuotationAdjustmentItem(
+              label: 'Heated towel rail install',
+              amount: 280,
+              included: false,
+            ),
+          ],
+          allowances: const [
+            QuotationAdjustmentItem(
+              label: 'Tile wastage contingency (10%)',
+              amount: 180,
+            ),
+          ],
         ),
         QuotationItem(
           id: 'q4',

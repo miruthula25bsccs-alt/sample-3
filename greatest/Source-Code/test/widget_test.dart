@@ -14,6 +14,7 @@ import 'package:rainwater_calculator/services/session_manager.dart';
 import 'package:rainwater_calculator/utils/credential_hasher.dart';
 import 'package:rainwater_calculator/utils/csv_exporter.dart';
 import 'package:rainwater_calculator/utils/dependency_manager.dart';
+import 'package:rainwater_calculator/utils/quote_analyzer.dart';
 import 'package:rainwater_calculator/utils/quote_comparator.dart';
 import 'package:rainwater_calculator/utils/schedule_analyzer.dart';
 import 'package:rainwater_calculator/utils/validators.dart';
@@ -703,6 +704,97 @@ void main() {
     });
   });
 
+  group('QuoteAnalyzer', () {
+    test('normalizes missing taxes, add-ons, allowances, and flags all warning categories', () {
+      final ref = DateTime(2027, 1, 10);
+      final qA = QuotationItem(
+        id: 'a',
+        reference: 'QT-A',
+        vendor: 'Vendor A',
+        scope: 'Tank & piping',
+        amount: 1000,
+        status: QuotationStatus.pending,
+        validUntil: 'Jan 05, 2027',
+        validityDate: DateTime(2027, 1, 5), // expired
+        lineItems: const [],
+        labourCost: 200,
+        materialCost: 800,
+        taxRatePercent: 0, // missing tax
+        additionalFees: 200, // >15% of subtotal
+        depositAmount: 700, // >50% of total
+        exclusions: const ['Municipal permit fees'],
+        optionalAddOns: const [
+          QuotationAdjustmentItem(
+            label: 'Sensor',
+            amount: 100,
+            included: true,
+          ),
+          QuotationAdjustmentItem(
+            label: 'Service plan',
+            amount: 150,
+            included: false,
+          ),
+        ],
+        allowances: const [
+          QuotationAdjustmentItem(label: 'Contingency', amount: 50),
+        ],
+      );
+      final qB = QuotationItem(
+        id: 'b',
+        reference: 'QT-B',
+        vendor: 'Vendor B',
+        contactPerson: 'Priya',
+        phone: '9999999999',
+        scope: 'Tank & piping',
+        amount: 5900,
+        status: QuotationStatus.pending,
+        validUntil: 'Feb 20, 2027',
+        validityDate: DateTime(2027, 2, 20),
+        lineItems: const ['Tank — 5000'],
+        labourCost: 1000,
+        materialCost: 4000,
+        taxRatePercent: 18,
+        warranty: '5 years',
+        depositAmount: 1000,
+      );
+
+      final report = QuoteAnalyzer.analyze(
+        quotes: [qA, qB],
+        normalizeMissingTax: true,
+        defaultTaxRatePercent: 18,
+        includeAllowances: true,
+        addOnMode: AddOnInclusionMode.selectedOnly,
+        referenceDate: ref,
+      );
+
+      final a = report.entries.firstWhere((e) => e.quote.id == 'a');
+      // subtotal 1000 + selected add-on 100 + allowance 50 = 1150
+      // normalized tax 18% of 1150 = 207
+      // + additional fees 200 = 1557
+      expect(a.addOnsIncluded, 100);
+      expect(a.allowancesIncluded, 50);
+      expect(a.normalizedTaxAmount, closeTo(207, 0.01));
+      expect(a.normalizedTotal, closeTo(1557, 0.01));
+      expect(a.isLowestNormalized, isTrue);
+
+      final categories = a.warnings.map((w) => w.category).toSet();
+      expect(categories, contains(QuoteWarningCategory.missingInfo));
+      expect(categories, contains(QuoteWarningCategory.unusualCost));
+      expect(categories, contains(QuoteWarningCategory.exclusion));
+      expect(a.criticalCount, greaterThanOrEqualTo(3));
+
+      // Include all add-ons shifts qA up by 150 * 1.18 = 177.
+      final allReport = QuoteAnalyzer.analyze(
+        quotes: [qA, qB],
+        addOnMode: AddOnInclusionMode.includeAll,
+        referenceDate: ref,
+      );
+      final aAll = allReport.entries.firstWhere((e) => e.quote.id == 'a');
+      expect(aAll.addOnsIncluded, 250);
+      expect(aAll.normalizedTotal, closeTo(1734, 0.01));
+    });
+  });
+
   group('AuthService & SessionManager', () {
     test('stores only salted password hashes and locks out repeated failures', () async {
       final service = AuthService(
@@ -1085,6 +1177,16 @@ void main() {
       expect(find.text('Material cost'), findsOneWidget);
       expect(find.text('Exclusions'), findsOneWidget);
 
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Open Quote Analysis screen.
+      await tester.tap(find.byKey(const ValueKey('quotations_analyze_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Quote Analysis'), findsOneWidget);
+      expect(find.byKey(const ValueKey('analysis_controls_card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('analysis_lowest_kpi')), findsOneWidget);
+      expect(find.byKey(const ValueKey('analysis_warnings_kpi')), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
 
