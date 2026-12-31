@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/project_models.dart';
 import '../providers/project_controller.dart';
 import '../widgets/summary_ui.dart';
+import 'awards_change_orders_screen.dart';
 import 'quotation_form_screen.dart';
 
 /// Displays complete contractor quotation details, itemized scope, cost
@@ -111,6 +112,8 @@ class QuotationDetailScreen extends StatelessWidget {
             ),
         };
 
+        final isAwarded = projectController.isQuotationAwarded(quote.id);
+
         return Scaffold(
           appBar: AppBar(
             title: Text(quote.reference),
@@ -146,6 +149,14 @@ class QuotationDetailScreen extends StatelessWidget {
                           backgroundColor: bg,
                           foregroundColor: fg,
                         ),
+                        if (isAwarded)
+                          StatusPill(
+                            label: 'Awarded',
+                            icon: Icons.workspace_premium_rounded,
+                            backgroundColor:
+                                const Color(0xFF15803D).withValues(alpha: 0.16),
+                            foregroundColor: const Color(0xFF15803D),
+                          ),
                         if (quote.isExpired)
                           StatusPill(
                             label: 'Expired',
@@ -473,6 +484,49 @@ class QuotationDetailScreen extends StatelessWidget {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (!isAwarded && quote.status != QuotationStatus.declined) ...[
+                SizedBox(
+                  height: 48,
+                  child: FilledButton.icon(
+                    key: const ValueKey('quote_detail_award_button'),
+                    onPressed: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final award = await projectController.awardQuotation(
+                        quotationId: quote.id,
+                      );
+                      if (award != null) {
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Awarded ${award.quotationReference} to ${award.contractor}.',
+                            ),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.workspace_premium_outlined),
+                    label: const Text('Award quotation'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ] else if (isAwarded) ...[
+                SizedBox(
+                  height: 48,
+                  child: OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => AwardsChangeOrdersScreen(
+                          projectController: projectController,
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.workspace_premium_rounded),
+                    label: const Text('View award & change orders'),
+                  ),
                 ),
                 const SizedBox(height: 10),
               ],

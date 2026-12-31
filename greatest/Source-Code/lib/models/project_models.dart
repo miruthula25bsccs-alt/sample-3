@@ -1503,6 +1503,203 @@ class ScheduleHistoryEntry {
   }
 }
 
+/// Recorded quotation award to an approved contractor.
+class AwardRecord {
+  const AwardRecord({
+    required this.id,
+    required this.quotationId,
+    required this.quotationReference,
+    required this.contractor,
+    required this.scope,
+    required this.awardedAmount,
+    required this.awardedAt,
+    this.notes = '',
+  });
+
+  final String id;
+  final String quotationId;
+  final String quotationReference;
+  final String contractor;
+  final String scope;
+  final double awardedAmount;
+  final DateTime awardedAt;
+  final String notes;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'quotationId': quotationId,
+        'quotationReference': quotationReference,
+        'contractor': contractor,
+        'scope': scope,
+        'awardedAmount': awardedAmount,
+        'awardedAt': awardedAt.toUtc().toIso8601String(),
+        'notes': notes,
+      };
+
+  static AwardRecord? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'];
+    final quotationId = raw['quotationId'];
+    final ref = raw['quotationReference'];
+    final contractor = raw['contractor'];
+    final scope = raw['scope'];
+    final amountRaw = raw['awardedAmount'];
+    final awardedAtRaw = raw['awardedAt'];
+    final notesRaw = raw['notes'];
+
+    if (id is! String ||
+        id.isEmpty ||
+        quotationId is! String ||
+        ref is! String ||
+        contractor is! String ||
+        scope is! String ||
+        amountRaw is! num ||
+        awardedAtRaw is! String) {
+      return null;
+    }
+
+    final awardedAt = DateTime.tryParse(awardedAtRaw)?.toLocal();
+    if (awardedAt == null) return null;
+
+    return AwardRecord(
+      id: id,
+      quotationId: quotationId,
+      quotationReference: ref,
+      contractor: contractor,
+      scope: scope,
+      awardedAmount: amountRaw.toDouble(),
+      awardedAt: awardedAt,
+      notes: notesRaw is String ? notesRaw : '',
+    );
+  }
+}
+
+enum ChangeOrderStatus {
+  pending(label: 'Pending'),
+  approved(label: 'Approved'),
+  rejected(label: 'Rejected');
+
+  const ChangeOrderStatus({required this.label});
+  final String label;
+}
+
+/// Post-award scope/cost modification tracked against committed budget.
+class ChangeOrder {
+  const ChangeOrder({
+    required this.id,
+    required this.reference,
+    required this.awardId,
+    required this.quotationReference,
+    required this.contractor,
+    required this.title,
+    required this.reason,
+    required this.amountDelta,
+    required this.status,
+    required this.createdAt,
+    this.decidedAt,
+  });
+
+  final String id;
+  final String reference;
+  final String awardId;
+  final String quotationReference;
+  final String contractor;
+  final String title;
+  final String reason;
+
+  /// Positive values increase committed cost; negative values are credits.
+  final double amountDelta;
+  final ChangeOrderStatus status;
+  final DateTime createdAt;
+  final DateTime? decidedAt;
+
+  ChangeOrder copyWith({
+    ChangeOrderStatus? status,
+    DateTime? decidedAt,
+    String? title,
+    String? reason,
+    double? amountDelta,
+  }) {
+    return ChangeOrder(
+      id: id,
+      reference: reference,
+      awardId: awardId,
+      quotationReference: quotationReference,
+      contractor: contractor,
+      title: title ?? this.title,
+      reason: reason ?? this.reason,
+      amountDelta: amountDelta ?? this.amountDelta,
+      status: status ?? this.status,
+      createdAt: createdAt,
+      decidedAt: decidedAt ?? this.decidedAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'reference': reference,
+        'awardId': awardId,
+        'quotationReference': quotationReference,
+        'contractor': contractor,
+        'title': title,
+        'reason': reason,
+        'amountDelta': amountDelta,
+        'status': status.name,
+        'createdAt': createdAt.toUtc().toIso8601String(),
+        if (decidedAt != null) 'decidedAt': decidedAt!.toUtc().toIso8601String(),
+      };
+
+  static ChangeOrder? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'];
+    final ref = raw['reference'];
+    final awardId = raw['awardId'];
+    final qRef = raw['quotationReference'];
+    final contractor = raw['contractor'];
+    final title = raw['title'];
+    final reason = raw['reason'];
+    final deltaRaw = raw['amountDelta'];
+    final createdRaw = raw['createdAt'];
+    final decidedRaw = raw['decidedAt'];
+
+    if (id is! String ||
+        id.isEmpty ||
+        ref is! String ||
+        awardId is! String ||
+        qRef is! String ||
+        contractor is! String ||
+        title is! String ||
+        reason is! String ||
+        deltaRaw is! num ||
+        createdRaw is! String) {
+      return null;
+    }
+
+    final createdAt = DateTime.tryParse(createdRaw)?.toLocal();
+    if (createdAt == null) return null;
+
+    final status = ChangeOrderStatus.values.firstWhere(
+      (s) => s.name == raw['status'],
+      orElse: () => ChangeOrderStatus.pending,
+    );
+
+    return ChangeOrder(
+      id: id,
+      reference: ref,
+      awardId: awardId,
+      quotationReference: qRef,
+      contractor: contractor,
+      title: title,
+      reason: reason,
+      amountDelta: deltaRaw.toDouble(),
+      status: status,
+      createdAt: createdAt,
+      decidedAt:
+          decidedRaw is String ? DateTime.tryParse(decidedRaw)?.toLocal() : null,
+    );
+  }
+}
+
 /// Complete versioned JSON snapshot of all workspace data for local storage,
 /// offline resilience, and backup export/import.
 class ProjectWorkspaceSnapshot {
@@ -1520,6 +1717,8 @@ class ProjectWorkspaceSnapshot {
     required this.settings,
     this.pendingChanges = const <OfflineChangeRecord>[],
     this.scheduleHistory = const <ScheduleHistoryEntry>[],
+    this.awards = const <AwardRecord>[],
+    this.changeOrders = const <ChangeOrder>[],
   });
 
   static const int currentSchemaVersion = 1;
@@ -1537,6 +1736,8 @@ class ProjectWorkspaceSnapshot {
   final ProjectSettings settings;
   final List<OfflineChangeRecord> pendingChanges;
   final List<ScheduleHistoryEntry> scheduleHistory;
+  final List<AwardRecord> awards;
+  final List<ChangeOrder> changeOrders;
 
   Map<String, dynamic> toJson() => {
         'schemaVersion': schemaVersion,
@@ -1552,6 +1753,8 @@ class ProjectWorkspaceSnapshot {
         'settings': settings.toJson(),
         'pendingChanges': pendingChanges.map((e) => e.toJson()).toList(),
         'scheduleHistory': scheduleHistory.map((e) => e.toJson()).toList(),
+        'awards': awards.map((e) => e.toJson()).toList(),
+        'changeOrders': changeOrders.map((e) => e.toJson()).toList(),
       };
 
   static ProjectWorkspaceSnapshot? fromJson(Object? raw) {
@@ -1598,6 +1801,14 @@ class ProjectWorkspaceSnapshot {
     final scheduleHistory = historyRaw is List
         ? _decodeList(historyRaw, ScheduleHistoryEntry.fromJson)
         : <ScheduleHistoryEntry>[];
+    final awardsRaw = raw['awards'];
+    final awards = awardsRaw is List
+        ? _decodeList(awardsRaw, AwardRecord.fromJson)
+        : <AwardRecord>[];
+    final changeOrdersRaw = raw['changeOrders'];
+    final changeOrders = changeOrdersRaw is List
+        ? _decodeList(changeOrdersRaw, ChangeOrder.fromJson)
+        : <ChangeOrder>[];
 
     final activeRaw = raw['activeProjectId'];
     final activeProjectId = activeRaw is String &&
@@ -1619,6 +1830,8 @@ class ProjectWorkspaceSnapshot {
       settings: ProjectSettings.fromJson(raw['settings']),
       pendingChanges: pendingChanges,
       scheduleHistory: scheduleHistory,
+      awards: awards,
+      changeOrders: changeOrders,
     );
   }
 

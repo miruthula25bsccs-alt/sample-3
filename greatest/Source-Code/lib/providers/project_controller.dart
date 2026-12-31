@@ -29,6 +29,8 @@ class ProjectController extends ChangeNotifier {
     _settings = const ProjectSettings();
     _pendingChanges = <OfflineChangeRecord>[];
     _scheduleHistory = <ScheduleHistoryEntry>[];
+    _awards = _seedAwards();
+    _changeOrders = _seedChangeOrders();
   }
 
   final ProjectRepository _repository;
@@ -46,6 +48,8 @@ class ProjectController extends ChangeNotifier {
   late ProjectSettings _settings;
   late List<OfflineChangeRecord> _pendingChanges;
   late List<ScheduleHistoryEntry> _scheduleHistory;
+  late List<AwardRecord> _awards;
+  late List<ChangeOrder> _changeOrders;
 
   DataSyncState _syncState = DataSyncState.ready;
   DateTime? _lastSavedAt;
@@ -80,6 +84,30 @@ class ProjectController extends ChangeNotifier {
       List.unmodifiable(_pendingChanges);
   List<ScheduleHistoryEntry> get scheduleHistory =>
       List.unmodifiable(_scheduleHistory);
+  List<AwardRecord> get awards => List.unmodifiable(_awards);
+  List<ChangeOrder> get changeOrders => List.unmodifiable(_changeOrders);
+
+  AwardRecord? get latestAward => _awards.isEmpty ? null : _awards.first;
+
+  double get committedBaseBudget =>
+      _awards.fold<double>(0, (sum, a) => sum + a.awardedAmount);
+
+  double get approvedChangeOrdersTotal => _changeOrders
+      .where((c) => c.status == ChangeOrderStatus.approved)
+      .fold<double>(0, (sum, c) => sum + c.amountDelta);
+
+  double get pendingChangeOrdersTotal => _changeOrders
+      .where((c) => c.status == ChangeOrderStatus.pending)
+      .fold<double>(0, (sum, c) => sum + c.amountDelta);
+
+  double get totalCommittedBudget =>
+      committedBaseBudget + approvedChangeOrdersTotal;
+
+  double get remainingAfterCommitments =>
+      summary.totalBudget - totalCommittedBudget;
+
+  bool isQuotationAwarded(String quotationId) =>
+      _awards.any((a) => a.quotationId == quotationId);
   bool get canUndoScheduleChange => _scheduleHistory.isNotEmpty;
   ScheduleHistoryEntry? get lastScheduleChange =>
       _scheduleHistory.isEmpty ? null : _scheduleHistory.last;
@@ -127,6 +155,8 @@ class ProjectController extends ChangeNotifier {
       settings: _settings,
       pendingChanges: _pendingChanges,
       scheduleHistory: _scheduleHistory,
+      awards: _awards,
+      changeOrders: _changeOrders,
     );
   }
 
@@ -1160,6 +1190,126 @@ class ProjectController extends ChangeNotifier {
     return '${months[date.month - 1]} $day, ${date.year}';
   }
 
+  AwardRecord? getAwardById(String id) {
+    for (final a in _awards) {
+      if (a.id == id) return a;
+    }
+    return null;
+  }
+
+  /// Awards a quotation to its contractor, marks the quotation approved,
+  /// records award history, and commits its grand total to committed budget.
+  Future<AwardRecord?> awardQuotation({
+    required String quotationId,
+    String notes = '',
+  }) async {
+    final index = _quotations.indexWhere((q) => q.id == quotationId);
+    if (index == -1) return null;
+
+    // Prevent duplicate award entries for the same quotation.
+    for (final existing in _awards) {
+      if (existing.quotationId == quotationId) return existing;
+    }
+
+    final quote = _quotations[index];
+    final nextQuotes = List<QuotationItem>.from(_quotations);
+    nextQuotes[index] = quote.copyWith(status: QuotationStatus.approved);
+    _quotations = nextQuotes;
+
+    _idCounter += 1;
+    final award = AwardRecord(
+      id: 'awd_${DateTime.now().microsecondsSinceEpoch}_$_idCounter',
+      quotationId: quote.id,
+      quotationReference: quote.reference,
+      contractor: quote.vendor,
+      scope: quote.scope,
+      awardedAmount: quote.grandTotal,
+      awardedAt: DateTime.now(),
+      notes: notes.trim(),
+    );
+
+    _awards = [award, ..._awards];
+    _recordChange('award', award.id, 'award:${quote.reference}');
+    _safeNotify();
+    await _persistWorkspace();
+    return award;
+  }
+
+  /// Creates a post-award change order (positive = addition, negative = credit).
+  Future<ChangeOrder?> createChangeOrder({
+    required String awardId,
+    required String title,
+    required String reason,
+    required double amountDelta,
+    ChangeOrderStatus status = ChangeOrderStatus.pending,
+  }) async {
+    final award = getAwardById(awardId);
+    if (award == null) return null;
+
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty || !amountDelta.isFinite) {
+      throw ArgumentError('Valid title and amount are required.');
+    }
+
+    _idCounter += 1;
+    final seq = (_changeOrders.length + 1).toString().padLeft(3, '0');
+    final now = DateTime.now();
+    final order = ChangeOrder(
+      id: 'co_${now.microsecondsSinceEpoch}_$_idCounter',
+      reference: 'CO-${now.year}-$seq',
+      awardId: award.id,
+      quotationReference: award.quotationReference,
+      contractor: award.contractor,
+      title: cleanTitle,
+      reason: reason.trim(),
+      amountDelta: amountDelta,
+      status: status,
+      createdAt: now,
+      decidedAt: status == ChangeOrderStatus.pending ? null : now,
+    );
+
+    _changeOrders = [order, ..._changeOrders];
+    _recordChange('change_order', order.id, 'create:${status.name}');
+    _safeNotify();
+    await _persistWorkspace();
+    return order;
+  }
+
+  /// Updates the approval state of a change order (`pending`/`approved`/`rejected`).
+  Future<ChangeOrder?> updateChangeOrderStatus(
+    String changeOrderId,
+    ChangeOrderStatus status,
+  ) async {
+    final index = _changeOrders.indexWhere((c) => c.id == changeOrderId);
+    if (index == -1) return null;
+
+    final next = List<ChangeOrder>.from(_changeOrders);
+    final updated = next[index].copyWith(
+      status: status,
+      decidedAt: status == ChangeOrderStatus.pending ? null : DateTime.now(),
+    );
+    next[index] = updated;
+    _changeOrders = next;
+
+    _recordChange('change_order', changeOrderId, 'status:${status.name}');
+    _safeNotify();
+    await _persistWorkspace();
+    return updated;
+  }
+
+  /// Deletes a change order and persists the updated workspace.
+  Future<bool> deleteChangeOrder(String changeOrderId) async {
+    final index = _changeOrders.indexWhere((c) => c.id == changeOrderId);
+    if (index == -1) return false;
+
+    final next = List<ChangeOrder>.from(_changeOrders)..removeAt(index);
+    _changeOrders = next;
+    _recordChange('change_order', changeOrderId, 'delete');
+    _safeNotify();
+    await _persistWorkspace();
+    return true;
+  }
+
   void _applySnapshot(ProjectWorkspaceSnapshot snapshot) {
     _projects = List<ProjectItem>.from(snapshot.projects);
     _activeProjectId = snapshot.activeProjectId;
@@ -1172,6 +1322,8 @@ class ProjectController extends ChangeNotifier {
     _settings = snapshot.settings;
     _pendingChanges = List<OfflineChangeRecord>.from(snapshot.pendingChanges);
     _scheduleHistory = List<ScheduleHistoryEntry>.from(snapshot.scheduleHistory);
+    _awards = List<AwardRecord>.from(snapshot.awards);
+    _changeOrders = List<ChangeOrder>.from(snapshot.changeOrders);
     _lastSavedAt = snapshot.savedAt;
   }
 
@@ -1211,6 +1363,8 @@ class ProjectController extends ChangeNotifier {
       settings: _settings,
       pendingChanges: _pendingChanges,
       scheduleHistory: _scheduleHistory,
+      awards: _awards,
+      changeOrders: _changeOrders,
     );
 
     final result = await _repository.saveWorkspace(snapshot);
@@ -1836,6 +1990,47 @@ class ProjectController extends ChangeNotifier {
           unit: 'tubes',
           unitPrice: 18,
           isPurchased: false,
+        ),
+      ];
+
+  static List<AwardRecord> _seedAwards() => [
+        AwardRecord(
+          id: 'awd_initial_q1',
+          quotationId: 'q1',
+          quotationReference: 'QT-2026-014',
+          contractor: 'AquaFlow Systems',
+          scope: 'Rainwater filtration & 5,000L tank setup',
+          awardedAmount: 7200,
+          awardedAt: DateTime(2026, 12, 18),
+          notes: 'Approved contractor for primary rainwater harvesting package.',
+        ),
+      ];
+
+  static List<ChangeOrder> _seedChangeOrders() => [
+        ChangeOrder(
+          id: 'co_initial_1',
+          reference: 'CO-2026-001',
+          awardId: 'awd_initial_q1',
+          quotationReference: 'QT-2026-014',
+          contractor: 'AquaFlow Systems',
+          title: 'Stainless first-flush housing upgrade',
+          reason: 'Upgraded from PVC to UV-resistant stainless steel housing.',
+          amountDelta: 450,
+          status: ChangeOrderStatus.approved,
+          createdAt: DateTime(2026, 12, 22),
+          decidedAt: DateTime(2026, 12, 23),
+        ),
+        ChangeOrder(
+          id: 'co_initial_2',
+          reference: 'CO-2026-002',
+          awardId: 'awd_initial_q1',
+          quotationReference: 'QT-2026-014',
+          contractor: 'AquaFlow Systems',
+          title: 'Smart tank level sensor wiring',
+          reason: 'Add conduit and wall display inside utility room.',
+          amountDelta: 320,
+          status: ChangeOrderStatus.pending,
+          createdAt: DateTime(2026, 12, 29),
         ),
       ];
 }

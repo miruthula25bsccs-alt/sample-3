@@ -795,6 +795,73 @@ void main() {
     });
   });
 
+  group('Awards & Change Orders', () {
+    test('awards quotation, prevents duplicates, tracks committed budget & COs with persistence', () async {
+      final controller = ProjectController();
+      // Seeded: q1 awarded 7,200; approved CO +450; pending CO +320.
+      expect(controller.awards.length, 1);
+      expect(controller.committedBaseBudget, 7200);
+      expect(controller.approvedChangeOrdersTotal, 450);
+      expect(controller.pendingChangeOrdersTotal, 320);
+      expect(controller.totalCommittedBudget, 7650);
+      expect(controller.remainingAfterCommitments, 50000 - 7650);
+
+      // Awarding q1 again does not duplicate.
+      await controller.awardQuotation(quotationId: 'q1');
+      expect(controller.awards.length, 1);
+
+      // Award pending quote q2 (3,450).
+      final award2 = await controller.awardQuotation(
+        quotationId: 'q2',
+        notes: 'Approved electrical contractor',
+      );
+      expect(award2, isNotNull);
+      expect(controller.getQuotationById('q2')!.status, QuotationStatus.approved);
+      expect(controller.isQuotationAwarded('q2'), isTrue);
+      expect(controller.committedBaseBudget, 10650);
+      expect(controller.totalCommittedBudget, 11100);
+
+      // Create a pending change order, then approve it.
+      final co = await controller.createChangeOrder(
+        awardId: award2!.id,
+        title: 'Surge protector upgrade',
+        reason: 'Higher capacity MCB requested',
+        amountDelta: 250,
+      );
+      expect(co!.status, ChangeOrderStatus.pending);
+      expect(controller.pendingChangeOrdersTotal, 570);
+      expect(controller.totalCommittedBudget, 11100);
+
+      await controller.updateChangeOrderStatus(co.id, ChangeOrderStatus.approved);
+      expect(controller.approvedChangeOrdersTotal, 700);
+      expect(controller.totalCommittedBudget, 11350);
+
+      // Create a credit (negative) approved change order.
+      final credit = await controller.createChangeOrder(
+        awardId: award2.id,
+        title: 'Fixture bulk discount',
+        reason: 'Vendor rebate',
+        amountDelta: -150,
+        status: ChangeOrderStatus.approved,
+      );
+      expect(credit!.amountDelta, -150);
+      expect(controller.totalCommittedBudget, 11200);
+
+      // Persist & reload.
+      final reloaded = ProjectController();
+      await reloaded.initialize();
+      expect(reloaded.awards.length, 2);
+      expect(reloaded.totalCommittedBudget, 11200);
+
+      // Delete CO adjusts total committed back.
+      await reloaded.deleteChangeOrder(credit.id);
+      expect(reloaded.totalCommittedBudget, 11350);
+
+      controller.dispose();
+      reloaded.dispose();
+    });
+  });
+
   group('AuthService & SessionManager', () {
     test('stores only salted password hashes and locks out repeated failures', () async {
       final service = AuthService(
@@ -1187,6 +1254,18 @@ void main() {
       expect(find.byKey(const ValueKey('analysis_controls_card')), findsOneWidget);
       expect(find.byKey(const ValueKey('analysis_lowest_kpi')), findsOneWidget);
       expect(find.byKey(const ValueKey('analysis_warnings_kpi')), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Open Awards & Change Orders screen.
+      await tester.tap(find.byKey(const ValueKey('quotations_awards_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Awards & Change Orders'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('awards_committed_budget_card')),
+        findsOneWidget,
+      );
+      expect(find.text('Award History'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
 

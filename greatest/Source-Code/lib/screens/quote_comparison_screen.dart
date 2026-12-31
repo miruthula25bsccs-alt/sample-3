@@ -4,6 +4,7 @@ import '../models/project_models.dart';
 import '../providers/project_controller.dart';
 import '../utils/quote_comparator.dart';
 import '../widgets/summary_ui.dart';
+import 'awards_change_orders_screen.dart';
 import 'quotation_detail_screen.dart';
 import 'quote_analysis_screen.dart';
 
@@ -111,6 +112,17 @@ class _QuoteComparisonScreenState extends State<QuoteComparisonScreen> {
                   ),
                 ),
                 icon: const Icon(Icons.analytics_outlined),
+              ),
+              IconButton(
+                tooltip: 'Awards & change orders',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => AwardsChangeOrdersScreen(
+                      projectController: controller,
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.workspace_premium_outlined),
               ),
             ],
           ),

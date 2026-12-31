@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/project_models.dart';
 import '../providers/project_controller.dart';
 import '../widgets/summary_ui.dart';
+import 'awards_change_orders_screen.dart';
 import 'quotation_detail_screen.dart';
 import 'quotation_form_screen.dart';
 import 'quote_analysis_screen.dart';
@@ -205,6 +206,24 @@ class _QuotationScreenState extends State<QuotationScreen> {
                     ),
                     icon: const Icon(Icons.analytics_outlined, size: 18),
                     label: const Text('Analyze'),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: SizedBox(
+                  height: 46,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('quotations_awards_button'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => AwardsChangeOrdersScreen(
+                          projectController: controller,
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.workspace_premium_outlined, size: 18),
+                    label: const Text('Awards'),
                   ),
                 ),
               ),
