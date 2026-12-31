@@ -155,13 +155,22 @@ abstract final class RoomIcons {
   }
 }
 
-enum RoomStatus { planned, inProgress, completed }
+enum RoomStatus {
+  planned(label: 'Planned'),
+  inProgress(label: 'In progress'),
+  completed(label: 'Completed');
+
+  const RoomStatus({required this.label});
+
+  final String label;
+}
 
 class RoomItem {
   const RoomItem({
     required this.id,
     required this.name,
     required this.category,
+    this.description = '',
     required this.areaSqFt,
     required this.status,
     required this.progress,
@@ -170,9 +179,18 @@ class RoomItem {
     required this.icon,
   });
 
+  static const List<String> defaultCategories = <String>[
+    'Interior',
+    'Exterior',
+    'Utility',
+    'Outdoor',
+    'Storage',
+  ];
+
   final String id;
   final String name;
   final String category;
+  final String description;
   final int areaSqFt;
   final RoomStatus status;
   final double progress;
@@ -187,6 +205,7 @@ class RoomItem {
   RoomItem copyWith({
     String? name,
     String? category,
+    String? description,
     int? areaSqFt,
     RoomStatus? status,
     double? progress,
@@ -198,6 +217,7 @@ class RoomItem {
       id: id,
       name: name ?? this.name,
       category: category ?? this.category,
+      description: description ?? this.description,
       areaSqFt: areaSqFt ?? this.areaSqFt,
       status: status ?? this.status,
       progress: progress ?? this.progress,
@@ -211,6 +231,7 @@ class RoomItem {
         'id': id,
         'name': name,
         'category': category,
+        'description': description,
         'areaSqFt': areaSqFt,
         'status': status.name,
         'progress': progress,
@@ -224,6 +245,7 @@ class RoomItem {
     final id = raw['id'];
     final name = raw['name'];
     final category = raw['category'];
+    final descriptionRaw = raw['description'];
     final areaRaw = raw['areaSqFt'];
     final statusRaw = raw['status'];
     final progressRaw = raw['progress'];
@@ -250,6 +272,7 @@ class RoomItem {
       id: id,
       name: name,
       category: category,
+      description: descriptionRaw is String ? descriptionRaw : '',
       areaSqFt: areaRaw.toInt(),
       status: status,
       progress: progressRaw.toDouble().clamp(0.0, 1.0),

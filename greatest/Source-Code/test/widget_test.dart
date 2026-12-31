@@ -236,6 +236,68 @@ void main() {
       restored.dispose();
       migrated.dispose();
     });
+
+    test('supports full room CRUD with rename syncing, validation, and persistence', () async {
+      final controller = ProjectController();
+      expect(controller.rooms.length, 5);
+
+      // Room validators.
+      expect(Validators.roomName(''), isNotNull);
+      expect(Validators.roomBudget('0'), isNotNull);
+      expect(Validators.roomArea('-5'), isNotNull);
+      expect(Validators.roomArea(''), isNull);
+
+      // Create.
+      final created = await controller.createRoom(
+        name: 'Guest Suite',
+        category: 'Interior',
+        description: 'Painting, warm lights, and low-flow faucet.',
+        allocatedBudget: 7500,
+        spentAmount: 1200,
+        areaSqFt: 240,
+        status: RoomStatus.inProgress,
+        progress: 0.35,
+        icon: Icons.bed_outlined,
+      );
+      expect(controller.rooms.length, 6);
+      expect(created.description, 'Painting, warm lights, and low-flow faucet.');
+
+      // Update + mark completed normalizes progress to 1.0.
+      final updated = await controller.updateRoom(
+        created.copyWith(
+          name: 'Guest Bedroom',
+          allocatedBudget: 8200,
+          status: RoomStatus.completed,
+        ),
+      );
+      expect(updated?.name, 'Guest Bedroom');
+      expect(updated?.allocatedBudget, 8200);
+      expect(updated?.progress, 1.0);
+
+      // Renaming an existing room updates linked jobs.
+      final renamed = await controller.updateRoom(
+        controller.rooms.firstWhere((r) => r.id == 'r2').copyWith(
+              name: 'Modern Kitchen',
+            ),
+      );
+      expect(renamed?.name, 'Modern Kitchen');
+      expect(controller.jobCountForRoom('Modern Kitchen'), greaterThan(0));
+
+      // Persists across fresh controller instances.
+      final reloaded = ProjectController();
+      await reloaded.initialize();
+      expect(reloaded.rooms.any((r) => r.name == 'Guest Bedroom'), isTrue);
+      expect(reloaded.rooms.any((r) => r.name == 'Modern Kitchen'), isTrue);
+
+      // Delete.
+      final deleted = await reloaded.deleteRoom(created.id);
+      expect(deleted, isTrue);
+      expect(reloaded.rooms.length, 5);
+      expect(reloaded.getRoomById(created.id), isNull);
+
+      controller.dispose();
+      reloaded.dispose();
+    });
   });
 
   group('AuthService & SessionManager', () {
@@ -380,6 +442,74 @@ void main() {
       // Navigate primary bottom bar tabs.
       await tapBottomTab('Rooms');
       expect(find.text('Living Room'), findsOneWidget);
+
+      // Search rooms, create -> view -> edit -> delete with confirmation.
+      await tester.enterText(
+        find.byKey(const ValueKey('rooms_search_field')),
+        'Kitchen',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Kitchen'), findsOneWidget);
+      expect(find.text('Living Room'), findsNothing);
+      await tester.enterText(
+        find.byKey(const ValueKey('rooms_search_field')),
+        '',
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('rooms_create_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('room_name_field')),
+        'Study Room',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('room_description_field')),
+        'Acoustic panels and daylight desk lighting.',
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('room_budget_field')),
+        200,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('room_budget_field')),
+        '4800',
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('room_save_button')),
+        200,
+      );
+      await tester.tap(find.byKey(const ValueKey('room_save_button')));
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(find.text('Study Room'), 200);
+      expect(find.text('Study Room'), findsOneWidget);
+
+      // View room details & edit.
+      await tester.tap(find.text('Study Room'));
+      await tester.pumpAndSettle();
+      expect(find.text('Room Details'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('room_detail_edit_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('room_name_field')),
+        'Home Office',
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('room_save_button')),
+        200,
+      );
+      await tester.tap(find.byKey(const ValueKey('room_save_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Home Office'), findsOneWidget);
+
+      // Confirm deletion.
+      await tester.tap(find.byKey(const ValueKey('room_detail_delete_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('room_confirm_delete_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Home Office'), findsNothing);
 
       await tapBottomTab('Jobs');
       expect(find.text('Install gutter leaf guards'), findsOneWidget);

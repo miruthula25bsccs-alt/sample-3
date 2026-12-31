@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../models/project_models.dart';
 import '../providers/project_controller.dart';
 import '../widgets/summary_ui.dart';
+import 'room_detail_screen.dart';
+import 'room_form_screen.dart';
 
 class RoomsScreen extends StatefulWidget {
   const RoomsScreen({
@@ -19,7 +21,101 @@ class RoomsScreen extends StatefulWidget {
 }
 
 class _RoomsScreenState extends State<RoomsScreen> {
+  final _searchController = TextEditingController();
+  String _searchQuery = '';
   RoomStatus? _filter;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openCreateForm() async {
+    final created = await Navigator.of(context).push<RoomItem>(
+      MaterialPageRoute<RoomItem>(
+        builder: (_) => RoomFormScreen(
+          projectController: widget.projectController,
+        ),
+      ),
+    );
+    if (created != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Created "${created.name}".'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _openEditForm(RoomItem room) async {
+    final updated = await Navigator.of(context).push<RoomItem>(
+      MaterialPageRoute<RoomItem>(
+        builder: (_) => RoomFormScreen(
+          projectController: widget.projectController,
+          existingRoom: room,
+        ),
+      ),
+    );
+    if (updated != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Updated "${updated.name}".'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  void _openDetails(RoomItem room) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => RoomDetailScreen(
+          projectController: widget.projectController,
+          roomId: room.id,
+          onOpenJobs: widget.onOpenJobs,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmDelete(RoomItem room) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete room?'),
+        content: Text(
+          'Are you sure you want to delete "${room.name}"? This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('room_confirm_delete_button'),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+    await widget.projectController.deleteRoom(room.id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Deleted "${room.name}".'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -27,9 +123,16 @@ class _RoomsScreenState extends State<RoomsScreen> {
     final colors = theme.colorScheme;
     final controller = widget.projectController;
     final allRooms = controller.rooms;
-    final rooms = _filter == null
-        ? allRooms
-        : allRooms.where((r) => r.status == _filter).toList();
+    final query = _searchQuery.trim().toLowerCase();
+
+    final rooms = allRooms.where((r) {
+      if (_filter != null && r.status != _filter) return false;
+      if (query.isEmpty) return true;
+      return r.name.toLowerCase().contains(query) ||
+          r.category.toLowerCase().contains(query) ||
+          r.description.toLowerCase().contains(query);
+    }).toList();
+
     final totalAllocated =
         allRooms.fold<double>(0, (sum, r) => sum + r.allocatedBudget);
     final totalSpent =
@@ -62,6 +165,54 @@ class _RoomsScreenState extends State<RoomsScreen> {
           ],
         ),
         const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('rooms_search_field'),
+                controller: _searchController,
+                onChanged: (value) => setState(() => _searchQuery = value),
+                decoration: InputDecoration(
+                  hintText: 'Search rooms, category, or scope',
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: _searchQuery.isNotEmpty
+                      ? IconButton(
+                          tooltip: 'Clear search',
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _searchQuery = '');
+                          },
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                        )
+                      : null,
+                  isDense: true,
+                  filled: true,
+                  fillColor:
+                      colors.surfaceContainerHighest.withValues(alpha: 0.45),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: colors.outlineVariant),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: colors.outlineVariant),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            SizedBox(
+              height: 46,
+              child: FilledButton.icon(
+                key: const ValueKey('rooms_create_button'),
+                onPressed: _openCreateForm,
+                icon: const Icon(Icons.add_rounded, size: 20),
+                label: const Text('New'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
@@ -100,20 +251,55 @@ class _RoomsScreenState extends State<RoomsScreen> {
             room: room,
             jobCount: controller.jobCountForRoom(room.name),
             formatMoney: controller.formatMoney,
-            onTap: widget.onOpenJobs,
+            onTap: () => _openDetails(room),
+            onEdit: () => _openEditForm(room),
+            onToggleComplete: () => controller.setRoomStatus(
+              room.id,
+              room.status == RoomStatus.completed
+                  ? RoomStatus.inProgress
+                  : RoomStatus.completed,
+            ),
+            onDelete: () => _confirmDelete(room),
           ),
           const SizedBox(height: 12),
         ],
         if (rooms.isEmpty)
           SectionCard(
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(
-                'No rooms match this status filter.',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
+              padding: const EdgeInsets.symmetric(vertical: 18),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.meeting_room_outlined,
+                    size: 40,
+                    color: colors.onSurfaceVariant,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    allRooms.isEmpty
+                        ? 'No rooms added yet'
+                        : 'No rooms match your search or filter',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    allRooms.isEmpty
+                        ? 'Add your first room to track its budget and progress.'
+                        : 'Try clearing the search query or switching status filter.',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: _openCreateForm,
+                    icon: const Icon(Icons.add_rounded),
+                    label: const Text('Add room'),
+                  ),
+                ],
               ),
             ),
           ),
@@ -128,30 +314,34 @@ class _RoomCard extends StatelessWidget {
     required this.jobCount,
     required this.formatMoney,
     required this.onTap,
+    required this.onEdit,
+    required this.onToggleComplete,
+    required this.onDelete,
   });
 
   final RoomItem room;
   final int jobCount;
   final String Function(double) formatMoney;
   final VoidCallback onTap;
+  final VoidCallback onEdit;
+  final VoidCallback onToggleComplete;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final (label, bg, fg) = switch (room.status) {
+    final isCompleted = room.status == RoomStatus.completed;
+    final (bg, fg) = switch (room.status) {
       RoomStatus.completed => (
-          'Completed',
           const Color(0xFF15803D).withValues(alpha: 0.14),
           const Color(0xFF15803D),
         ),
       RoomStatus.inProgress => (
-          'In progress',
           colors.primaryContainer,
           colors.onPrimaryContainer,
         ),
       RoomStatus.planned => (
-          'Planned',
           colors.surfaceContainerHighest,
           colors.onSurfaceVariant,
         ),
@@ -185,7 +375,9 @@ class _RoomCard extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      '${room.category}  •  ${room.areaSqFt} sq ft  •  $jobCount job${jobCount == 1 ? '' : 's'}',
+                      room.areaSqFt > 0
+                          ? '${room.category}  •  ${room.areaSqFt} sq ft  •  $jobCount job${jobCount == 1 ? '' : 's'}'
+                          : '${room.category}  •  $jobCount job${jobCount == 1 ? '' : 's'}',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
@@ -193,10 +385,63 @@ class _RoomCard extends StatelessWidget {
                   ],
                 ),
               ),
-              StatusPill(label: label, backgroundColor: bg, foregroundColor: fg),
+              StatusPill(
+                label: room.status.label,
+                backgroundColor: bg,
+                foregroundColor: fg,
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'Room actions',
+                onSelected: (value) {
+                  switch (value) {
+                    case 'view':
+                      onTap();
+                    case 'edit':
+                      onEdit();
+                    case 'toggle':
+                      onToggleComplete();
+                    case 'delete':
+                      onDelete();
+                  }
+                },
+                itemBuilder: (context) => [
+                  const PopupMenuItem(
+                    value: 'view',
+                    child: Text('View details'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'edit',
+                    child: Text('Edit'),
+                  ),
+                  PopupMenuItem(
+                    value: 'toggle',
+                    child: Text(
+                      isCompleted ? 'Mark in progress' : 'Mark completed',
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: Text(
+                      'Delete',
+                      style: TextStyle(color: colors.error),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
-          const SizedBox(height: 14),
+          if (room.description.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              room.description,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
           Row(
             children: [
               Text(
@@ -211,13 +456,17 @@ class _RoomCard extends StatelessWidget {
                 '${(room.progress * 100).round()}%',
                 style: theme.textTheme.bodySmall?.copyWith(
                   fontWeight: FontWeight.w700,
-                  color: colors.primary,
+                  color: isCompleted ? const Color(0xFF15803D) : colors.primary,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 6),
-          RoundedProgressBar(value: room.progress, height: 8),
+          RoundedProgressBar(
+            value: room.progress,
+            height: 8,
+            color: isCompleted ? const Color(0xFF15803D) : colors.primary,
+          ),
           const SizedBox(height: 14),
           Row(
             children: [

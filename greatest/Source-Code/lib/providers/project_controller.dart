@@ -319,6 +319,150 @@ class ProjectController extends ChangeNotifier {
     await _persistWorkspace();
   }
 
+  RoomItem? getRoomById(String id) {
+    for (final r in _rooms) {
+      if (r.id == id) return r;
+    }
+    return null;
+  }
+
+  /// Creates a new room record and persists the updated workspace locally.
+  Future<RoomItem> createRoom({
+    required String name,
+    required String category,
+    required String description,
+    required double allocatedBudget,
+    required RoomStatus status,
+    double? progress,
+    int areaSqFt = 0,
+    double spentAmount = 0,
+    IconData icon = Icons.home_outlined,
+  }) async {
+    final cleanName = name.trim();
+    final cleanCategory = category.trim();
+    final cleanDescription = description.trim();
+
+    if (cleanName.isEmpty) {
+      throw ArgumentError.value(name, 'name', 'Room name is required.');
+    }
+    if (!allocatedBudget.isFinite || allocatedBudget <= 0) {
+      throw ArgumentError.value(
+        allocatedBudget,
+        'allocatedBudget',
+        'Room budget must be greater than zero.',
+      );
+    }
+
+    final resolvedProgress = switch (status) {
+      RoomStatus.completed => 1.0,
+      RoomStatus.planned => (progress ?? 0.0).clamp(0.0, 0.99),
+      RoomStatus.inProgress => (progress ?? 0.5).clamp(0.0, 0.99),
+    };
+
+    _idCounter += 1;
+    final room = RoomItem(
+      id: 'room_${DateTime.now().microsecondsSinceEpoch}_$_idCounter',
+      name: cleanName,
+      category: cleanCategory.isEmpty ? 'Interior' : cleanCategory,
+      description: cleanDescription,
+      areaSqFt: areaSqFt < 0 ? 0 : areaSqFt,
+      status: status,
+      progress: resolvedProgress,
+      allocatedBudget: allocatedBudget,
+      spentAmount: spentAmount < 0 ? 0 : spentAmount,
+      icon: icon,
+    );
+
+    _rooms = [..._rooms, room];
+    _recordChange('room', room.id, 'create');
+    _safeNotify();
+    await _persistWorkspace();
+    return room;
+  }
+
+  /// Updates an existing room record and keeps renamed room references in sync.
+  Future<RoomItem?> updateRoom(RoomItem updated) async {
+    final index = _rooms.indexWhere((r) => r.id == updated.id);
+    if (index == -1) return null;
+
+    final previous = _rooms[index];
+    final cleanName = updated.name.trim();
+    if (cleanName.isEmpty) {
+      throw ArgumentError.value(updated.name, 'name', 'Room name is required.');
+    }
+    if (!updated.allocatedBudget.isFinite || updated.allocatedBudget <= 0) {
+      throw ArgumentError.value(
+        updated.allocatedBudget,
+        'allocatedBudget',
+        'Room budget must be greater than zero.',
+      );
+    }
+
+    final resolvedProgress = switch (updated.status) {
+      RoomStatus.completed => 1.0,
+      RoomStatus.planned => updated.progress.clamp(0.0, 0.99),
+      RoomStatus.inProgress => updated.progress.clamp(0.0, 0.99),
+    };
+
+    final normalized = updated.copyWith(
+      name: cleanName,
+      category: updated.category.trim().isEmpty
+          ? 'Interior'
+          : updated.category.trim(),
+      description: updated.description.trim(),
+      areaSqFt: updated.areaSqFt < 0 ? 0 : updated.areaSqFt,
+      progress: resolvedProgress,
+      spentAmount: updated.spentAmount < 0 ? 0 : updated.spentAmount,
+    );
+
+    final nextRooms = List<RoomItem>.from(_rooms);
+    nextRooms[index] = normalized;
+    _rooms = nextRooms;
+
+    if (previous.name != normalized.name) {
+      _jobs = _jobs
+          .map(
+            (job) => job.roomName == previous.name
+                ? job.copyWith(roomName: normalized.name)
+                : job,
+          )
+          .toList();
+    }
+
+    _recordChange('room', normalized.id, 'update');
+    _safeNotify();
+    await _persistWorkspace();
+    return normalized;
+  }
+
+  /// Quickly updates a room's completion status and normalizes its progress.
+  Future<RoomItem?> setRoomStatus(String roomId, RoomStatus status) async {
+    final current = getRoomById(roomId);
+    if (current == null) return null;
+    final nextProgress = switch (status) {
+      RoomStatus.completed => 1.0,
+      RoomStatus.planned => 0.0,
+      RoomStatus.inProgress =>
+        current.progress == 0.0 || current.progress == 1.0
+            ? 0.5
+            : current.progress,
+    };
+    return updateRoom(current.copyWith(status: status, progress: nextProgress));
+  }
+
+  /// Deletes a room record by id and persists changes locally.
+  Future<bool> deleteRoom(String id) async {
+    final index = _rooms.indexWhere((r) => r.id == id);
+    if (index == -1) return false;
+
+    final nextRooms = List<RoomItem>.from(_rooms)..removeAt(index);
+    _rooms = nextRooms;
+    _recordChange('room', id, 'delete');
+    _safeNotify();
+    await _persistWorkspace();
+    return true;
+  }
+
   ProjectSummary get summary {
     final roomBudgetTotal = _rooms.fold<double>(
       0,
@@ -559,6 +703,7 @@ class ProjectController extends ChangeNotifier {
           id: 'r1',
           name: 'Living Room',
           category: 'Interior',
+          description: 'Flooring, recessed LED lighting, and smart thermostat installation.',
           areaSqFt: 420,
           status: RoomStatus.inProgress,
           progress: 0.85,
@@ -570,6 +715,7 @@ class ProjectController extends ChangeNotifier {
           id: 'r2',
           name: 'Kitchen',
           category: 'Interior',
+          description: 'Modular cabinetry, splashback sealing, and low-flow faucet upgrade.',
           areaSqFt: 260,
           status: RoomStatus.inProgress,
           progress: 0.90,
@@ -581,6 +727,7 @@ class ProjectController extends ChangeNotifier {
           id: 'r3',
           name: 'Primary Bedroom',
           category: 'Interior',
+          description: 'Low-VOC matte wall finish, ceiling fan balancing, and dimmable lamps.',
           areaSqFt: 310,
           status: RoomStatus.completed,
           progress: 1.00,
@@ -592,6 +739,7 @@ class ProjectController extends ChangeNotifier {
           id: 'r4',
           name: 'Roof & Harvest Tank',
           category: 'Exterior',
+          description: 'Gutter mesh guards, first-flush diverter, and 5,000L filtration tank.',
           areaSqFt: 680,
           status: RoomStatus.inProgress,
           progress: 0.45,
@@ -603,6 +751,7 @@ class ProjectController extends ChangeNotifier {
           id: 'r5',
           name: 'Bathroom',
           category: 'Utility',
+          description: 'Shower floor waterproofing, anti-slip tiles, and water-saving fixtures.',
           areaSqFt: 110,
           status: RoomStatus.planned,
           progress: 0.20,

@@ -132,4 +132,51 @@ abstract final class Validators {
     }
     return null;
   }
+
+  static String? roomName(String? value) {
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      return 'Please enter a room name';
+    }
+    if (trimmed.length < 2) {
+      return 'Room name must be at least 2 characters';
+    }
+    if (trimmed.length > 60) {
+      return 'Room name must be at most 60 characters';
+    }
+    return null;
+  }
+
+  static String? roomDescription(String? value) {
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.length > 350) {
+      return 'Description must be at most 350 characters';
+    }
+    return null;
+  }
+
+  static String? roomBudget(String? value) {
+    final sanitized = (value ?? '').trim().replaceAll(',', '');
+    if (sanitized.isEmpty) {
+      return 'Please enter a room budget';
+    }
+    final parsed = double.tryParse(sanitized);
+    if (parsed == null || !parsed.isFinite) {
+      return 'Please enter a valid number';
+    }
+    if (parsed <= 0) {
+      return 'Budget must be greater than zero';
+    }
+    return null;
+  }
+
+  static String? roomArea(String? value) {
+    final trimmed = (value ?? '').trim();
+    if (trimmed.isEmpty) return null;
+    final parsed = int.tryParse(trimmed);
+    if (parsed == null || parsed < 0) {
+      return 'Enter a valid area in sq ft';
+    }
+    return null;
+  }
 }
