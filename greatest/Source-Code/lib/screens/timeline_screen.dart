@@ -448,6 +448,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
             _MilestoneRow(
               milestone: milestones[i],
               isLast: i == milestones.length - 1,
+              onToggleCheckpoint: (cpIdx) => controller
+                  .toggleMilestoneCheckpoint(milestones[i].id, cpIdx),
             ),
         ],
         const SizedBox(height: 20),
@@ -1209,10 +1211,12 @@ class _MilestoneRow extends StatelessWidget {
   const _MilestoneRow({
     required this.milestone,
     required this.isLast,
+    required this.onToggleCheckpoint,
   });
 
   final TimelineMilestone milestone;
   final bool isLast;
+  final ValueChanged<int> onToggleCheckpoint;
 
   @override
   Widget build(BuildContext context) {
@@ -1325,13 +1329,77 @@ class _MilestoneRow extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    RoundedProgressBar(
-                      value: milestone.progress,
-                      height: 6,
-                      color: milestone.status == MilestoneStatus.completed
-                          ? const Color(0xFF15803D)
-                          : colors.primary,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: RoundedProgressBar(
+                            value: milestone.progress,
+                            height: 6,
+                            color: milestone.status == MilestoneStatus.completed
+                                ? const Color(0xFF15803D)
+                                : colors.primary,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${(milestone.progress * 100).round()}%',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: milestone.status == MilestoneStatus.completed
+                                ? const Color(0xFF15803D)
+                                : colors.primary,
+                          ),
+                        ),
+                      ],
                     ),
+                    if (milestone.checkpoints.isNotEmpty) ...[
+                      const Divider(height: 18),
+                      Text(
+                        'Checkpoints (${milestone.completedCheckpointsCount}/${milestone.checkpoints.length})',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      for (var ci = 0; ci < milestone.checkpoints.length; ci++)
+                        InkWell(
+                          key: ValueKey('checkpoint_${milestone.id}_$ci'),
+                          onTap: () => onToggleCheckpoint(ci),
+                          borderRadius: BorderRadius.circular(8),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 3),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  milestone.checkpoints[ci].completed
+                                      ? Icons.check_box_rounded
+                                      : Icons.check_box_outline_blank_rounded,
+                                  size: 18,
+                                  color: milestone.checkpoints[ci].completed
+                                      ? const Color(0xFF15803D)
+                                      : colors.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    milestone.checkpoints[ci].label,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      decoration:
+                                          milestone.checkpoints[ci].completed
+                                              ? TextDecoration.lineThrough
+                                              : null,
+                                      color: milestone.checkpoints[ci].completed
+                                          ? colors.onSurfaceVariant
+                                          : colors.onSurface,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
                   ],
                 ),
               ),

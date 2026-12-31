@@ -547,6 +547,33 @@ class _JobCard extends StatelessWidget {
                   padding: const EdgeInsets.only(right: 8),
                   child: Row(
                     children: [
+                      Expanded(
+                        child: RoundedProgressBar(
+                          value: job.progressFraction,
+                          height: 6,
+                          color: isDone
+                              ? const Color(0xFF15803D)
+                              : statusFg,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${job.effectiveProgressPercent}%',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: isDone
+                              ? const Color(0xFF15803D)
+                              : colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Row(
+                    children: [
                       StatusPill(
                         label: job.status.label,
                         icon: job.status.icon,

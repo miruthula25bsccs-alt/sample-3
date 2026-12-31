@@ -461,6 +461,141 @@ class DashboardScreen extends StatelessWidget {
             ],
           ),
         ),
+        Builder(
+          builder: (context) {
+            final report = controller.progressReport;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (report.warningMessage != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    key: const ValueKey('dashboard_spend_progress_warning'),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: (report.hasProjectWarning
+                              ? colors.error
+                              : const Color(0xFFD97706))
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: (report.hasProjectWarning
+                                ? colors.error
+                                : const Color(0xFFD97706))
+                            .withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.warning_amber_rounded,
+                          color: report.hasProjectWarning
+                              ? colors.error
+                              : const Color(0xFFB45309),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Spending vs. Progress Warning',
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: report.hasProjectWarning
+                                      ? colors.error
+                                      : const Color(0xFFB45309),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                report.warningMessage!,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colors.onSurface,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                SectionCard(
+                  key: const ValueKey('dashboard_room_progress_card'),
+                  onTap: () => onNavigate?.call(AppSection.rooms),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Room Progress & Checkpoints',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          StatusPill(
+                            label:
+                                '${report.checkpointsCompleted}/${report.checkpointsTotal} checkpoints',
+                            backgroundColor: colors.primaryContainer,
+                            foregroundColor: colors.onPrimaryContainer,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      for (final r in report.rooms) ...[
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                r.room.name,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (r.hasSpendingWarning)
+                              const Padding(
+                                padding: EdgeInsets.only(right: 6),
+                                child: Icon(
+                                  Icons.warning_amber_rounded,
+                                  size: 14,
+                                  color: Color(0xFFD97706),
+                                ),
+                              ),
+                            Text(
+                              '${r.progressPct}%  •  ${r.spendPct}% spent',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: r.hasSpendingWarning
+                                    ? const Color(0xFFB45309)
+                                    : colors.onSurfaceVariant,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        RoundedProgressBar(
+                          value: r.progressPct / 100.0,
+                          height: 6,
+                          color: r.hasSpendingWarning
+                              ? const Color(0xFFD97706)
+                              : colors.primary,
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       ],
     );
   }

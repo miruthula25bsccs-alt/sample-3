@@ -64,16 +64,9 @@ abstract final class ScheduleAnalyzer {
   static DateTime dateOnly(DateTime date) =>
       DateTime(date.year, date.month, date.day);
 
-  /// Derives a display progress value (0.0 - 1.0) from a job's workflow status.
-  static double progressForJob(JobItem job) {
-    return switch (job.status) {
-      JobStatus.done => 1.0,
-      JobStatus.inProgress => 0.55,
-      JobStatus.blocked => 0.40,
-      JobStatus.quoted => 0.20,
-      JobStatus.planned => 0.08,
-    };
-  }
+  /// Derives a display progress value (0.0 - 1.0) from a job's explicit
+  /// progress percentage or workflow status.
+  static double progressForJob(JobItem job) => job.progressFraction;
 
   /// Resolves the effective `[start, end]` day span for a job, falling back
   /// gracefully when either date is absent.

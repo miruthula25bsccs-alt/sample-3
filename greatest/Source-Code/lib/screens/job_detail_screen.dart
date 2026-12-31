@@ -366,6 +366,74 @@ class JobDetailScreen extends StatelessWidget {
               ),
               const SizedBox(height: 14),
               SectionCard(
+                key: const ValueKey('job_detail_progress_card'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Job Progress',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${job.effectiveProgressPercent}%',
+                          key: const ValueKey('job_detail_progress_text'),
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: job.isDone
+                                ? const Color(0xFF15803D)
+                                : colors.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    RoundedProgressBar(
+                      value: job.progressFraction,
+                      height: 8,
+                      color:
+                          job.isDone ? const Color(0xFF15803D) : colors.primary,
+                    ),
+                    Slider(
+                      key: const ValueKey('job_detail_progress_slider'),
+                      value: job.effectiveProgressPercent.toDouble(),
+                      min: 0,
+                      max: 100,
+                      divisions: 20,
+                      label: '${job.effectiveProgressPercent}%',
+                      onChanged: (value) => projectController.updateJobProgress(
+                        job.id,
+                        value.round(),
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final preset in const [0, 25, 50, 75, 100])
+                          ChoiceChip(
+                            key: ValueKey('job_progress_preset_$preset'),
+                            visualDensity: VisualDensity.compact,
+                            label: Text('$preset%'),
+                            selected: job.effectiveProgressPercent == preset,
+                            onSelected: (_) =>
+                                projectController.updateJobProgress(
+                              job.id,
+                              preset,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              SectionCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

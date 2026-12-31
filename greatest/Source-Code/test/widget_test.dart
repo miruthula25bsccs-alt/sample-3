@@ -14,6 +14,7 @@ import 'package:rainwater_calculator/services/session_manager.dart';
 import 'package:rainwater_calculator/utils/credential_hasher.dart';
 import 'package:rainwater_calculator/utils/csv_exporter.dart';
 import 'package:rainwater_calculator/utils/dependency_manager.dart';
+import 'package:rainwater_calculator/utils/progress_analyzer.dart';
 import 'package:rainwater_calculator/utils/quote_analyzer.dart';
 import 'package:rainwater_calculator/utils/quote_comparator.dart';
 import 'package:rainwater_calculator/utils/schedule_analyzer.dart';
@@ -862,6 +863,70 @@ void main() {
     });
   });
 
+  group('ProgressAnalyzer & Checkpoints', () {
+    test('tracks 0-100% job progress, toggles checkpoints, and flags spend-vs-progress warning', () async {
+      final controller = ProjectController();
+
+      // Update job progress 0 -> 75 -> 100 and verify status sync.
+      final updated75 = await controller.updateJobProgress('j1', 75);
+      expect(updated75?.effectiveProgressPercent, 75);
+      expect(updated75?.status, JobStatus.inProgress);
+
+      final updated100 = await controller.updateJobProgress('j1', 100);
+      expect(updated100?.effectiveProgressPercent, 100);
+      expect(updated100?.status, JobStatus.done);
+
+      final updated0 = await controller.updateJobProgress('j1', 0);
+      expect(updated0?.effectiveProgressPercent, 0);
+      expect(updated0?.status, JobStatus.planned);
+
+      // Toggle milestone checkpoint on m3 (2/3 done -> 3/3 completed).
+      final m3Done = await controller.toggleMilestoneCheckpoint('m3', 2);
+      expect(m3Done?.completedCheckpointsCount, 3);
+      expect(m3Done?.progress, 1.0);
+      expect(m3Done?.status, MilestoneStatus.completed);
+
+      // Verify spending-vs-progress warning when spend is >= 15% ahead of progress.
+      final report = ProgressAnalyzer.analyze(
+        rooms: const [
+          RoomItem(
+            id: 'rx',
+            name: 'Test Room',
+            category: 'Interior',
+            areaSqFt: 100,
+            status: RoomStatus.inProgress,
+            progress: 0.20,
+            allocatedBudget: 1000,
+            spentAmount: 800,
+            icon: Icons.home_outlined,
+          ),
+        ],
+        jobs: const [],
+        milestones: const [],
+        totalBudget: 1000,
+        totalExpenses: 800,
+      );
+      expect(report.hasProjectWarning, isTrue);
+      expect(report.spendGapPct, 60);
+      expect(report.warnedRooms.length, 1);
+      expect(report.warningMessage, contains('Spending (80%)'));
+
+      // Persists job progress & checkpoints across reload.
+      final reloaded = ProjectController();
+      await reloaded.initialize();
+      expect(reloaded.getJobById('j1')!.effectiveProgressPercent, 0);
+      expect(
+        reloaded.milestones
+            .firstWhere((m) => m.id == 'm3')
+            .completedCheckpointsCount,
+        3,
+      );
+
+      controller.dispose();
+      reloaded.dispose();
+    });
+  });
+
   group('AuthService & SessionManager', () {
     test('stores only salted password hashes and locks out repeated failures', () async {
       final service = AuthService(
@@ -1130,6 +1195,15 @@ void main() {
       await tester.tap(find.text('Fit overflow valve'));
       await tester.pumpAndSettle();
       expect(find.text('Job Details'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('job_detail_progress_card')),
+        200,
+      );
+      expect(find.byKey(const ValueKey('job_detail_progress_slider')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('job_progress_preset_75')));
+      await tester.pumpAndSettle();
+      expect(find.text('75%'), findsWidgets);
 
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('job_detail_status_blocked')),

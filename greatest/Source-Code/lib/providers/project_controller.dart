@@ -4,6 +4,7 @@ import '../models/project_models.dart';
 import '../services/local_storage_service.dart';
 import '../services/project_repository.dart';
 import '../utils/dependency_manager.dart';
+import '../utils/progress_analyzer.dart';
 
 /// Persistence & offline status for centralized workspace state.
 enum DataSyncState {
@@ -108,6 +109,18 @@ class ProjectController extends ChangeNotifier {
 
   bool isQuotationAwarded(String quotationId) =>
       _awards.any((a) => a.quotationId == quotationId);
+
+  /// Live room-level and project-level progress & spending-vs-progress report.
+  ProjectProgressReport get progressReport {
+    final s = summary;
+    return ProgressAnalyzer.analyze(
+      rooms: _rooms,
+      jobs: _jobs,
+      milestones: _milestones,
+      totalBudget: s.totalBudget,
+      totalExpenses: s.totalExpenses,
+    );
+  }
   bool get canUndoScheduleChange => _scheduleHistory.isNotEmpty;
   ScheduleHistoryEntry? get lastScheduleChange =>
       _scheduleHistory.isEmpty ? null : _scheduleHistory.last;
@@ -790,7 +803,80 @@ class ProjectController extends ChangeNotifier {
   Future<JobItem?> setJobStatus(String jobId, JobStatus status) async {
     final current = getJobById(jobId);
     if (current == null) return null;
-    return updateJob(current.copyWith(status: status));
+    final nextPct = switch (status) {
+      JobStatus.done => 100,
+      JobStatus.planned => 0,
+      JobStatus.quoted => current.effectiveProgressPercent > 25 ? 20 : current.effectiveProgressPercent,
+      JobStatus.inProgress =>
+        (current.effectiveProgressPercent == 0 || current.effectiveProgressPercent == 100)
+            ? 55
+            : current.effectiveProgressPercent,
+      JobStatus.blocked =>
+        current.effectiveProgressPercent == 100 ? 40 : current.effectiveProgressPercent,
+    };
+    return updateJob(current.copyWith(status: status, progressPercent: nextPct));
+  }
+
+  /// Updates explicit 0–100% progress on a job and auto-syncs workflow status.
+  Future<JobItem?> updateJobProgress(String jobId, int progressPercent) async {
+    final current = getJobById(jobId);
+    if (current == null) return null;
+    final clamped = progressPercent.clamp(0, 100);
+    final nextStatus = clamped == 100
+        ? JobStatus.done
+        : (clamped == 0
+            ? JobStatus.planned
+            : (current.status == JobStatus.done ||
+                    current.status == JobStatus.planned
+                ? JobStatus.inProgress
+                : current.status));
+    return updateJob(
+      current.copyWith(
+        progressPercent: clamped,
+        status: nextStatus,
+      ),
+    );
+  }
+
+  /// Toggles a milestone checkpoint and recalculates milestone progress/status.
+  Future<TimelineMilestone?> toggleMilestoneCheckpoint(
+    String milestoneId,
+    int checkpointIndex,
+  ) async {
+    final index = _milestones.indexWhere((m) => m.id == milestoneId);
+    if (index == -1) return null;
+    final milestone = _milestones[index];
+    if (checkpointIndex < 0 ||
+        checkpointIndex >= milestone.checkpoints.length) {
+      return null;
+    }
+
+    final nextCheckpoints = List<MilestoneCheckpoint>.from(milestone.checkpoints);
+    final current = nextCheckpoints[checkpointIndex];
+    nextCheckpoints[checkpointIndex] =
+        current.copyWith(completed: !current.completed);
+
+    final doneCount = nextCheckpoints.where((c) => c.completed).length;
+    final total = nextCheckpoints.length;
+    final progress = total == 0 ? milestone.progress : doneCount / total;
+    final status = doneCount == total
+        ? MilestoneStatus.completed
+        : (doneCount > 0 ? MilestoneStatus.active : MilestoneStatus.upcoming);
+
+    final updated = milestone.copyWith(
+      checkpoints: nextCheckpoints,
+      progress: progress,
+      status: status,
+    );
+
+    final nextMilestones = List<TimelineMilestone>.from(_milestones);
+    nextMilestones[index] = updated;
+    _milestones = nextMilestones;
+
+    _recordChange('milestone', milestoneId, 'checkpoint:$checkpointIndex');
+    _safeNotify();
+    await _persistWorkspace();
+    return updated;
   }
 
   /// Deletes a job record by id, removes dangling dependency references, and
@@ -934,8 +1020,9 @@ class ProjectController extends ChangeNotifier {
     final nextStatus = current.status == JobStatus.done
         ? JobStatus.inProgress
         : JobStatus.done;
+    final nextPct = nextStatus == JobStatus.done ? 100 : 55;
     final next = List<JobItem>.from(_jobs);
-    next[index] = current.copyWith(status: nextStatus);
+    next[index] = current.copyWith(status: nextStatus, progressPercent: nextPct);
     _jobs = next;
     _recordChange('job', jobId, 'toggle');
     _safeNotify();
@@ -1610,6 +1697,11 @@ class ProjectController extends ChangeNotifier {
           progress: 1.0,
           summary:
               'Measurements, roof catchment sizing, and material palette approved.',
+          checkpoints: [
+            MilestoneCheckpoint(label: 'Roof area measured', completed: true),
+            MilestoneCheckpoint(label: 'Tank capacity approved', completed: true),
+            MilestoneCheckpoint(label: 'Design drawings signed', completed: true),
+          ],
         ),
         TimelineMilestone(
           id: 'm2',
@@ -1621,6 +1713,11 @@ class ProjectController extends ChangeNotifier {
           progress: 1.0,
           summary:
               'Flooring, electrical fixtures, and painting completed within budget.',
+          checkpoints: [
+            MilestoneCheckpoint(label: 'Living room flooring laid', completed: true),
+            MilestoneCheckpoint(label: 'LED lighting commissioned', completed: true),
+            MilestoneCheckpoint(label: 'Bedroom matte coat done', completed: true),
+          ],
         ),
         TimelineMilestone(
           id: 'm3',
@@ -1629,9 +1726,14 @@ class ProjectController extends ChangeNotifier {
           dateRange: 'Dec 29 – Jan 15',
           owner: 'Plumbing & Roof',
           status: MilestoneStatus.active,
-          progress: 0.65,
+          progress: 0.67,
           summary:
               'Gutter routing, filtration chamber, and final countertop seal underway.',
+          checkpoints: [
+            MilestoneCheckpoint(label: 'Kitchen countertop sealed', completed: true),
+            MilestoneCheckpoint(label: 'Gutter mesh installed', completed: true),
+            MilestoneCheckpoint(label: 'Tank pressure test passed', completed: false),
+          ],
         ),
         TimelineMilestone(
           id: 'm4',
@@ -1640,9 +1742,14 @@ class ProjectController extends ChangeNotifier {
           dateRange: 'Jan 16 – Jan 28',
           owner: 'Utility Crew',
           status: MilestoneStatus.upcoming,
-          progress: 0.15,
+          progress: 0.0,
           summary:
               'Waterproofing, tile laying, and low-flow sanitaryware installation.',
+          checkpoints: [
+            MilestoneCheckpoint(label: 'Waterproof membrane cured', completed: false),
+            MilestoneCheckpoint(label: 'Floor tiles installed', completed: false),
+            MilestoneCheckpoint(label: 'Fixtures leak tested', completed: false),
+          ],
         ),
         TimelineMilestone(
           id: 'm5',
@@ -1654,6 +1761,10 @@ class ProjectController extends ChangeNotifier {
           progress: 0.0,
           summary:
               'Full flow test, punch-list verification, and warranty handover.',
+          checkpoints: [
+            MilestoneCheckpoint(label: 'Final punch list cleared', completed: false),
+            MilestoneCheckpoint(label: 'Warranty docs handed over', completed: false),
+          ],
         ),
       ];
 

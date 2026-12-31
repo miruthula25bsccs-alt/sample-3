@@ -328,6 +328,7 @@ class JobItem {
     required this.estimatedCost,
     required this.actualCost,
     this.dependsOn = const <String>[],
+    this.progressPercent,
   });
 
   static const List<String> defaultCategories = <String>[
@@ -355,11 +356,27 @@ class JobItem {
   final double estimatedCost;
   final double actualCost;
   final List<String> dependsOn;
+  final int? progressPercent;
 
   String get jobName => title;
   String get contractor => assignee;
   double get budget => estimatedCost;
   bool get isDone => status == JobStatus.done;
+
+  /// Effective 0–100% completion derived from explicit progress or status.
+  int get effectiveProgressPercent {
+    if (status == JobStatus.done) return 100;
+    if (progressPercent != null) return progressPercent!.clamp(0, 100);
+    return switch (status) {
+      JobStatus.done => 100,
+      JobStatus.inProgress => 55,
+      JobStatus.blocked => 40,
+      JobStatus.quoted => 20,
+      JobStatus.planned => 0,
+    };
+  }
+
+  double get progressFraction => effectiveProgressPercent / 100.0;
 
   bool get isOverdue {
     if (isDone || deadline == null) return false;
@@ -391,6 +408,7 @@ class JobItem {
     double? estimatedCost,
     double? actualCost,
     List<String>? dependsOn,
+    int? progressPercent,
   }) {
     return JobItem(
       id: id,
@@ -407,6 +425,7 @@ class JobItem {
       estimatedCost: estimatedCost ?? this.estimatedCost,
       actualCost: actualCost ?? this.actualCost,
       dependsOn: dependsOn ?? this.dependsOn,
+      progressPercent: progressPercent ?? this.progressPercent,
     );
   }
 
@@ -425,6 +444,7 @@ class JobItem {
         'estimatedCost': estimatedCost,
         'actualCost': actualCost,
         'dependsOn': dependsOn,
+        if (progressPercent != null) 'progressPercent': progressPercent,
       };
 
   static JobItem? fromJson(Object? raw) {
@@ -441,6 +461,7 @@ class JobItem {
     final estRaw = raw['estimatedCost'];
     final actRaw = raw['actualCost'];
     final dependsRaw = raw['dependsOn'];
+    final progressPctRaw = raw['progressPercent'];
 
     if (id is! String ||
         id.isEmpty ||
@@ -479,11 +500,47 @@ class JobItem {
       estimatedCost: estRaw.toDouble(),
       actualCost: actRaw.toDouble(),
       dependsOn: dependsOn,
+      progressPercent:
+          progressPctRaw is num ? progressPctRaw.toInt().clamp(0, 100) : null,
     );
   }
 }
 
 enum MilestoneStatus { upcoming, active, completed }
+
+/// Checkable sub-step belonging to a [TimelineMilestone].
+class MilestoneCheckpoint {
+  const MilestoneCheckpoint({
+    required this.label,
+    this.completed = false,
+  });
+
+  final String label;
+  final bool completed;
+
+  MilestoneCheckpoint copyWith({bool? completed}) {
+    return MilestoneCheckpoint(
+      label: label,
+      completed: completed ?? this.completed,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'label': label,
+        'completed': completed,
+      };
+
+  static MilestoneCheckpoint? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final label = raw['label'];
+    final completed = raw['completed'];
+    if (label is! String || label.trim().isEmpty) return null;
+    return MilestoneCheckpoint(
+      label: label.trim(),
+      completed: completed is bool ? completed : false,
+    );
+  }
+}
 
 class TimelineMilestone {
   const TimelineMilestone({
@@ -495,6 +552,7 @@ class TimelineMilestone {
     required this.status,
     required this.progress,
     required this.summary,
+    this.checkpoints = const <MilestoneCheckpoint>[],
   });
 
   final String id;
@@ -505,10 +563,15 @@ class TimelineMilestone {
   final MilestoneStatus status;
   final double progress;
   final String summary;
+  final List<MilestoneCheckpoint> checkpoints;
+
+  int get completedCheckpointsCount =>
+      checkpoints.where((c) => c.completed).length;
 
   TimelineMilestone copyWith({
     MilestoneStatus? status,
     double? progress,
+    List<MilestoneCheckpoint>? checkpoints,
   }) {
     return TimelineMilestone(
       id: id,
@@ -519,6 +582,7 @@ class TimelineMilestone {
       status: status ?? this.status,
       progress: progress ?? this.progress,
       summary: summary,
+      checkpoints: checkpoints ?? this.checkpoints,
     );
   }
 
@@ -531,6 +595,7 @@ class TimelineMilestone {
         'status': status.name,
         'progress': progress,
         'summary': summary,
+        'checkpoints': checkpoints.map((c) => c.toJson()).toList(),
       };
 
   static TimelineMilestone? fromJson(Object? raw) {
@@ -558,6 +623,14 @@ class TimelineMilestone {
       (s) => s.name == raw['status'],
       orElse: () => MilestoneStatus.upcoming,
     );
+    final checkpointsRaw = raw['checkpoints'];
+    final checkpoints = <MilestoneCheckpoint>[];
+    if (checkpointsRaw is List) {
+      for (final entry in checkpointsRaw) {
+        final cp = MilestoneCheckpoint.fromJson(entry);
+        if (cp != null) checkpoints.add(cp);
+      }
+    }
 
     return TimelineMilestone(
       id: id,
@@ -568,6 +641,7 @@ class TimelineMilestone {
       status: status,
       progress: progressRaw.toDouble().clamp(0.0, 1.0),
       summary: summary,
+      checkpoints: checkpoints,
     );
   }
 }
