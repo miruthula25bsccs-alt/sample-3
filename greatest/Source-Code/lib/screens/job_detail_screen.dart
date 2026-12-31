@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/project_models.dart';
 import '../providers/project_controller.dart';
+import '../utils/dependency_manager.dart';
 import '../widgets/summary_ui.dart';
 import 'job_form_screen.dart';
 
@@ -73,6 +74,128 @@ class JobDetailScreen extends StatelessWidget {
     );
   }
 
+  Future<void> _showAddDependencyDialog(
+    BuildContext context,
+    JobItem job,
+  ) async {
+    final allJobs = projectController.jobs;
+    final candidates = allJobs
+        .where((j) => j.id != job.id && !job.dependsOn.contains(j.id))
+        .toList();
+    final messenger = ScaffoldMessenger.of(context);
+
+    final selectedId = await showDialog<String>(
+      context: context,
+      builder: (context) {
+        final colors = Theme.of(context).colorScheme;
+        return AlertDialog(
+          title: const Text('Add prerequisite task'),
+          content: SizedBox(
+            width: 380,
+            child: candidates.isEmpty
+                ? const Text('No other tasks are available to link.')
+                : ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 320),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: candidates.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final item = candidates[index];
+                        final createsCycle = DependencyManager.wouldCreateCycle(
+                          jobs: allJobs,
+                          jobId: job.id,
+                          candidatePredecessorId: item.id,
+                        );
+                        return ListTile(
+                          key: ValueKey('dependency_candidate_${item.id}'),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 2,
+                          ),
+                          leading: Icon(
+                            createsCycle
+                                ? Icons.block_rounded
+                                : Icons.link_rounded,
+                            color: createsCycle ? colors.error : colors.primary,
+                          ),
+                          title: Text(item.title),
+                          subtitle: Text(
+                            createsCycle
+                                ? 'Would create a circular dependency'
+                                : 'Due ${item.deadlineDisplay}  •  ${item.assignee}',
+                            style: TextStyle(
+                              color: createsCycle
+                                  ? colors.error
+                                  : colors.onSurfaceVariant,
+                            ),
+                          ),
+                          onTap: () => Navigator.of(context).pop(item.id),
+                        );
+                      },
+                    ),
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (selectedId == null) return;
+    final result = await projectController.addJobDependency(job.id, selectedId);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          result.isSuccess
+              ? (result.message ?? 'Dependency added.')
+              : (result.errorMessage ?? 'Unable to add dependency.'),
+        ),
+        behavior: SnackBarBehavior.floating,
+        action: result.isSuccess
+            ? SnackBarAction(
+                label: 'Undo',
+                onPressed: () async {
+                  await projectController.undoLastScheduleChange();
+                },
+              )
+            : null,
+      ),
+    );
+  }
+
+  Future<void> _removeDependency(
+    BuildContext context,
+    JobItem job,
+    String predecessorId,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result =
+        await projectController.removeJobDependency(job.id, predecessorId);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          result.isSuccess
+              ? (result.message ?? 'Dependency removed.')
+              : (result.errorMessage ?? 'Unable to remove dependency.'),
+        ),
+        behavior: SnackBarBehavior.floating,
+        action: result.isSuccess
+            ? SnackBarAction(
+                label: 'Undo',
+                onPressed: () async {
+                  await projectController.undoLastScheduleChange();
+                },
+              )
+            : null,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -91,6 +214,14 @@ class JobDetailScreen extends StatelessWidget {
         final theme = Theme.of(context);
         final colors = theme.colorScheme;
         final (statusBg, statusFg) = _statusColors(colors, job.status);
+        final prerequisites = DependencyManager.prerequisitesOf(
+          projectController.jobs,
+          job,
+        );
+        final dependents = DependencyManager.directDependentsOf(
+          projectController.jobs,
+          job.id,
+        );
 
         return Scaffold(
           appBar: AppBar(
@@ -260,6 +391,97 @@ class JobDetailScreen extends StatelessWidget {
                           ),
                       ],
                     ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              SectionCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Dependencies',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          key: const ValueKey('job_add_dependency_button'),
+                          onPressed: () =>
+                              _showAddDependencyDialog(context, job),
+                          icon: const Icon(Icons.add_link_rounded, size: 18),
+                          label: const Text('Add'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Depends on (prerequisites)',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (prerequisites.isEmpty)
+                      Text(
+                        'No prerequisites — this task can start immediately.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      )
+                    else
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final prereq in prerequisites)
+                            InputChip(
+                              key: ValueKey('job_prereq_chip_${prereq.id}'),
+                              avatar: const Icon(Icons.link_rounded, size: 16),
+                              label: Text(prereq.title),
+                              onDeleted: () =>
+                                  _removeDependency(context, job, prereq.id),
+                            ),
+                        ],
+                      ),
+                    if (dependents.isNotEmpty) ...[
+                      const Divider(height: 22),
+                      Text(
+                        'Blocks (dependent tasks)',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final dep in dependents)
+                            ActionChip(
+                              avatar: const Icon(
+                                Icons.arrow_forward_rounded,
+                                size: 15,
+                              ),
+                              label: Text(dep.title),
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => JobDetailScreen(
+                                    projectController: projectController,
+                                    jobId: dep.id,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),

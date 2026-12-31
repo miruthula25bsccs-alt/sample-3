@@ -12,6 +12,7 @@ import 'package:rainwater_calculator/providers/project_controller.dart';
 import 'package:rainwater_calculator/services/auth_service.dart';
 import 'package:rainwater_calculator/services/session_manager.dart';
 import 'package:rainwater_calculator/utils/credential_hasher.dart';
+import 'package:rainwater_calculator/utils/dependency_manager.dart';
 import 'package:rainwater_calculator/utils/schedule_analyzer.dart';
 import 'package:rainwater_calculator/utils/validators.dart';
 import 'package:rainwater_calculator/widgets/auth_guard.dart';
@@ -431,6 +432,111 @@ void main() {
     });
   });
 
+  group('DependencyManager & Undo History', () {
+    test('prevents circular dependencies, auto-adjusts dates, persists history, and undoes', () async {
+      final controller = ProjectController();
+
+      // Seeded: j4 depends on j1 (j1 ends Jan 4, j4 starts Jan 2 -> overlapping initially).
+      expect(controller.getJobById('j4')!.dependsOn, contains('j1'));
+
+      // Self-dependency blocked.
+      final self = await controller.addJobDependency('j1', 'j1');
+      expect(self.isSuccess, isFalse);
+
+      // Direct cycle blocked (j1 cannot depend on j4 since j4 depends on j1).
+      final directCycle = await controller.addJobDependency('j1', 'j4');
+      expect(directCycle.isSuccess, isFalse);
+      expect(directCycle.errorMessage, contains('Circular dependency'));
+
+      // Create chain: jA -> jB -> jC, then verify multi-hop cycle jA -> jC is blocked.
+      final jA = await controller.createJob(
+        title: 'Task A',
+        roomName: 'Living Room',
+        category: 'General',
+        description: 'First',
+        contractor: 'Crew A',
+        budget: 500,
+        startDate: DateTime(2027, 2, 1),
+        deadline: DateTime(2027, 2, 5),
+        status: JobStatus.planned,
+      );
+      final jB = await controller.createJob(
+        title: 'Task B',
+        roomName: 'Living Room',
+        category: 'General',
+        description: 'Second',
+        contractor: 'Crew B',
+        budget: 600,
+        startDate: DateTime(2027, 2, 3), // overlaps A -> should auto-shift to Feb 6..Feb 8
+        deadline: DateTime(2027, 2, 5),
+        status: JobStatus.planned,
+      );
+      final jC = await controller.createJob(
+        title: 'Task C',
+        roomName: 'Living Room',
+        category: 'General',
+        description: 'Third',
+        contractor: 'Crew C',
+        budget: 700,
+        startDate: DateTime(2027, 2, 4), // overlaps B -> should auto-shift after B
+        deadline: DateTime(2027, 2, 6),
+        status: JobStatus.planned,
+      );
+
+      final linkAB = await controller.addJobDependency(jB.id, jA.id);
+      expect(linkAB.isSuccess, isTrue);
+      expect(linkAB.adjustedCount, 1);
+      expect(controller.getJobById(jB.id)!.startDate, DateTime(2027, 2, 6));
+      expect(controller.getJobById(jB.id)!.deadline, DateTime(2027, 2, 8));
+
+      final linkBC = await controller.addJobDependency(jC.id, jB.id);
+      expect(linkBC.isSuccess, isTrue);
+      expect(controller.getJobById(jC.id)!.startDate, DateTime(2027, 2, 9));
+      expect(controller.getJobById(jC.id)!.deadline, DateTime(2027, 2, 11));
+
+      // Transitive cycle blocked: jA cannot depend on jC.
+      final multiHopCycle = await controller.addJobDependency(jA.id, jC.id);
+      expect(multiHopCycle.isSuccess, isFalse);
+      expect(multiHopCycle.errorMessage, contains('Circular dependency'));
+
+      // Push jA later and confirm cascade reaches jB and jC.
+      await controller.updateJob(
+        controller.getJobById(jA.id)!.copyWith(
+              startDate: DateTime(2027, 2, 5),
+              deadline: DateTime(2027, 2, 10),
+            ),
+      );
+      expect(controller.getJobById(jB.id)!.startDate, DateTime(2027, 2, 11));
+      expect(controller.getJobById(jC.id)!.startDate, DateTime(2027, 2, 14));
+
+      // Undo restores pre-cascade dates.
+      final undoneText = await controller.undoLastScheduleChange();
+      expect(undoneText, isNotNull);
+      expect(controller.getJobById(jB.id)!.startDate, DateTime(2027, 2, 6));
+      expect(controller.getJobById(jC.id)!.startDate, DateTime(2027, 2, 9));
+
+      // History persists across fresh controllers.
+      final reloaded = ProjectController();
+      await reloaded.initialize();
+      expect(reloaded.canUndoScheduleChange, isTrue);
+      expect(reloaded.scheduleHistory.length, greaterThanOrEqualTo(2));
+
+      // Deleting jA cleans dangling dependency link from jB.
+      await reloaded.deleteJob(jA.id);
+      expect(reloaded.getJobById(jB.id)!.dependsOn.contains(jA.id), isFalse);
+
+      // Verify DependencyManager direct lookup helper.
+      expect(
+        DependencyManager.directDependentsOf(reloaded.jobs, jB.id)
+            .any((j) => j.id == jC.id),
+        isTrue,
+      );
+
+      controller.dispose();
+      reloaded.dispose();
+    });
+  });
+
   group('AuthService & SessionManager', () {
     test('stores only salted password hashes and locks out repeated failures', () async {
       final service = AuthService(
@@ -722,6 +828,13 @@ void main() {
 
       await tester.tap(find.text('Chronological'));
       await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('timeline_history_card')),
+        250,
+      );
+      expect(find.text('Change History'), findsOneWidget);
+      expect(find.byKey(const ValueKey('timeline_undo_button')), findsOneWidget);
 
       // Navigate remaining sections via More tab.
       await tapBottomTab('More');

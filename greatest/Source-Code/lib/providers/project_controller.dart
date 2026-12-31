@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/project_models.dart';
 import '../services/local_storage_service.dart';
 import '../services/project_repository.dart';
+import '../utils/dependency_manager.dart';
 
 /// Persistence & offline status for centralized workspace state.
 enum DataSyncState {
@@ -27,6 +28,7 @@ class ProjectController extends ChangeNotifier {
     _shoppingItems = _seedShoppingItems();
     _settings = const ProjectSettings();
     _pendingChanges = <OfflineChangeRecord>[];
+    _scheduleHistory = <ScheduleHistoryEntry>[];
   }
 
   final ProjectRepository _repository;
@@ -43,6 +45,7 @@ class ProjectController extends ChangeNotifier {
   late List<ShoppingItem> _shoppingItems;
   late ProjectSettings _settings;
   late List<OfflineChangeRecord> _pendingChanges;
+  late List<ScheduleHistoryEntry> _scheduleHistory;
 
   DataSyncState _syncState = DataSyncState.ready;
   DateTime? _lastSavedAt;
@@ -75,6 +78,11 @@ class ProjectController extends ChangeNotifier {
   ProjectSettings get settings => _settings;
   List<OfflineChangeRecord> get pendingChanges =>
       List.unmodifiable(_pendingChanges);
+  List<ScheduleHistoryEntry> get scheduleHistory =>
+      List.unmodifiable(_scheduleHistory);
+  bool get canUndoScheduleChange => _scheduleHistory.isNotEmpty;
+  ScheduleHistoryEntry? get lastScheduleChange =>
+      _scheduleHistory.isEmpty ? null : _scheduleHistory.last;
 
   ThemeMode get themeMode => _settings.themeMode;
   AppCurrency get currency => _settings.currency;
@@ -118,6 +126,7 @@ class ProjectController extends ChangeNotifier {
       shoppingItems: _shoppingItems,
       settings: _settings,
       pendingChanges: _pendingChanges,
+      scheduleHistory: _scheduleHistory,
     );
   }
 
@@ -582,13 +591,169 @@ class ProjectController extends ChangeNotifier {
     );
 
     final nextJobs = List<JobItem>.from(_jobs);
+    final previousSnapshot = List<JobItem>.from(_jobs);
     nextJobs[index] = normalized;
-    _jobs = nextJobs;
+
+    // Auto-adjust downstream dependent jobs if dates changed.
+    final datesChanged = previousSnapshot[index].startDate != normalized.startDate ||
+        previousSnapshot[index].deadline != normalized.deadline;
+    List<String> adjustedNotes = const <String>[];
+    if (datesChanged) {
+      final adjusted = DependencyManager.autoAdjustDependents(
+        jobs: nextJobs,
+        changedJobIds: [normalized.id],
+      );
+      _jobs = adjusted.jobs;
+      adjustedNotes = adjusted.adjustedNotes;
+      if (adjusted.didAdjust) {
+        _pushScheduleHistory(
+          description: 'Updated "${normalized.title}" dates',
+          previousJobs: previousSnapshot,
+          adjustedNotes: adjustedNotes,
+        );
+      }
+    } else {
+      _jobs = nextJobs;
+    }
 
     _recordChange('job', normalized.id, 'update');
     _safeNotify();
     await _persistWorkspace();
     return normalized;
+  }
+
+  /// Adds a Finish-to-Start dependency (`jobId` depends on `predecessorId`),
+  /// preventing circular dependencies, auto-adjusting dependent dates when
+  /// needed, and recording an undoable history entry.
+  Future<DependencyUpdateResult> addJobDependency(
+    String jobId,
+    String predecessorId,
+  ) async {
+    final jobIndex = _jobs.indexWhere((j) => j.id == jobId);
+    final predIndex = _jobs.indexWhere((j) => j.id == predecessorId);
+    if (jobIndex == -1 || predIndex == -1) {
+      return const DependencyUpdateResult.failure(
+        'One of the selected jobs no longer exists.',
+      );
+    }
+
+    final job = _jobs[jobIndex];
+    final pred = _jobs[predIndex];
+
+    if (job.dependsOn.contains(predecessorId)) {
+      return const DependencyUpdateResult.failure(
+        'This dependency already exists.',
+      );
+    }
+
+    if (DependencyManager.wouldCreateCycle(
+      jobs: _jobs,
+      jobId: jobId,
+      candidatePredecessorId: predecessorId,
+    )) {
+      return DependencyUpdateResult.failure(
+        jobId == predecessorId
+            ? 'A job cannot depend on itself.'
+            : 'Circular dependency blocked: "${pred.title}" already depends on "${job.title}".',
+      );
+    }
+
+    final previousSnapshot = List<JobItem>.from(_jobs);
+    final nextJobs = List<JobItem>.from(_jobs);
+    nextJobs[jobIndex] = job.copyWith(
+      dependsOn: [...job.dependsOn, predecessorId],
+    );
+
+    final adjusted = DependencyManager.autoAdjustDependents(
+      jobs: nextJobs,
+      changedJobIds: [predecessorId],
+    );
+    _jobs = adjusted.jobs;
+
+    final desc = 'Linked "${job.title}" to depend on "${pred.title}"';
+    _pushScheduleHistory(
+      description: desc,
+      previousJobs: previousSnapshot,
+      adjustedNotes: adjusted.adjustedNotes,
+    );
+    _recordChange('job_dependency', jobId, 'add:$predecessorId');
+    _safeNotify();
+    await _persistWorkspace();
+
+    final msg = adjusted.didAdjust
+        ? 'Dependency added. Adjusted ${adjusted.adjustedNotes.length} task schedule(s).'
+        : 'Dependency added.';
+    return DependencyUpdateResult.ok(
+      message: msg,
+      adjustedNotes: adjusted.adjustedNotes,
+    );
+  }
+
+  /// Removes a dependency link and records an undoable history entry.
+  Future<DependencyUpdateResult> removeJobDependency(
+    String jobId,
+    String predecessorId,
+  ) async {
+    final jobIndex = _jobs.indexWhere((j) => j.id == jobId);
+    if (jobIndex == -1) {
+      return const DependencyUpdateResult.failure('Job not found.');
+    }
+    final job = _jobs[jobIndex];
+    if (!job.dependsOn.contains(predecessorId)) {
+      return const DependencyUpdateResult.failure('Dependency not found.');
+    }
+
+    final predTitle = getJobById(predecessorId)?.title ?? predecessorId;
+    final previousSnapshot = List<JobItem>.from(_jobs);
+    final nextJobs = List<JobItem>.from(_jobs);
+    nextJobs[jobIndex] = job.copyWith(
+      dependsOn: job.dependsOn.where((id) => id != predecessorId).toList(),
+    );
+    _jobs = nextJobs;
+
+    _pushScheduleHistory(
+      description: 'Removed dependency "$predTitle" from "${job.title}"',
+      previousJobs: previousSnapshot,
+    );
+    _recordChange('job_dependency', jobId, 'remove:$predecessorId');
+    _safeNotify();
+    await _persistWorkspace();
+
+    return const DependencyUpdateResult.ok(message: 'Dependency removed.');
+  }
+
+  /// Reverts the most recent dependency or automatic schedule adjustment.
+  Future<String?> undoLastScheduleChange() async {
+    if (_scheduleHistory.isEmpty) return null;
+    final nextHistory = List<ScheduleHistoryEntry>.from(_scheduleHistory);
+    final entry = nextHistory.removeLast();
+
+    _jobs = List<JobItem>.from(entry.previousJobs);
+    _scheduleHistory = nextHistory;
+    _recordChange('schedule', entry.id, 'undo');
+    _safeNotify();
+    await _persistWorkspace();
+    return entry.description;
+  }
+
+  void _pushScheduleHistory({
+    required String description,
+    required List<JobItem> previousJobs,
+    List<String> adjustedNotes = const <String>[],
+  }) {
+    _idCounter += 1;
+    final entry = ScheduleHistoryEntry(
+      id: 'hist_${DateTime.now().microsecondsSinceEpoch}_$_idCounter',
+      description: description,
+      timestamp: DateTime.now(),
+      previousJobs: previousJobs,
+      adjustedNotes: adjustedNotes,
+    );
+    final next = List<ScheduleHistoryEntry>.from(_scheduleHistory)..add(entry);
+    if (next.length > 20) {
+      next.removeRange(0, next.length - 20);
+    }
+    _scheduleHistory = next;
   }
 
   /// Sets a job's status across Planned, Quoted, In progress, Blocked, or Done.
@@ -598,13 +763,37 @@ class ProjectController extends ChangeNotifier {
     return updateJob(current.copyWith(status: status));
   }
 
-  /// Deletes a job record by id and persists changes locally.
+  /// Deletes a job record by id, removes dangling dependency references, and
+  /// persists changes locally.
   Future<bool> deleteJob(String id) async {
     final index = _jobs.indexWhere((j) => j.id == id);
     if (index == -1) return false;
 
+    final deletedTitle = _jobs[index].title;
+    final previousSnapshot = List<JobItem>.from(_jobs);
+    final hadDependents = _jobs.any((j) => j.dependsOn.contains(id));
+
     final nextJobs = List<JobItem>.from(_jobs)..removeAt(index);
-    _jobs = nextJobs;
+    _jobs = hadDependents
+        ? nextJobs
+            .map(
+              (j) => j.dependsOn.contains(id)
+                  ? j.copyWith(
+                      dependsOn:
+                          j.dependsOn.where((depId) => depId != id).toList(),
+                    )
+                  : j,
+            )
+            .toList()
+        : nextJobs;
+
+    if (hadDependents) {
+      _pushScheduleHistory(
+        description: 'Deleted "$deletedTitle" and unlinked dependents',
+        previousJobs: previousSnapshot,
+      );
+    }
+
     _recordChange('job', id, 'delete');
     _safeNotify();
     await _persistWorkspace();
@@ -757,6 +946,7 @@ class ProjectController extends ChangeNotifier {
     _shoppingItems = List<ShoppingItem>.from(snapshot.shoppingItems);
     _settings = snapshot.settings;
     _pendingChanges = List<OfflineChangeRecord>.from(snapshot.pendingChanges);
+    _scheduleHistory = List<ScheduleHistoryEntry>.from(snapshot.scheduleHistory);
     _lastSavedAt = snapshot.savedAt;
   }
 
@@ -795,6 +985,7 @@ class ProjectController extends ChangeNotifier {
       shoppingItems: _shoppingItems,
       settings: _settings,
       pendingChanges: _pendingChanges,
+      scheduleHistory: _scheduleHistory,
     );
 
     final result = await _repository.saveWorkspace(snapshot);
@@ -978,6 +1169,7 @@ class ProjectController extends ChangeNotifier {
           deadline: DateTime(2027, 1, 8),
           estimatedCost: 1900,
           actualCost: 0,
+          dependsOn: ['j1'],
         ),
         JobItem(
           id: 'j5',
@@ -1008,6 +1200,7 @@ class ProjectController extends ChangeNotifier {
           deadline: DateTime(2027, 1, 12),
           estimatedCost: 2100,
           actualCost: 0,
+          dependsOn: ['j3'],
         ),
         JobItem(
           id: 'j7',
@@ -1023,6 +1216,7 @@ class ProjectController extends ChangeNotifier {
           deadline: DateTime(2026, 12, 26),
           estimatedCost: 650,
           actualCost: 620,
+          dependsOn: ['j2'],
         ),
       ];
 

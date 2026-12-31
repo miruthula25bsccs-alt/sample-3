@@ -292,6 +292,21 @@ class _TimelineScreenState extends State<TimelineScreen> {
               isLast: i == milestones.length - 1,
             ),
         ],
+        const SizedBox(height: 20),
+        _ScheduleHistoryCard(
+          history: controller.scheduleHistory,
+          canUndo: controller.canUndoScheduleChange,
+          onUndo: () async {
+            final undone = await controller.undoLastScheduleChange();
+            if (!context.mounted || undone == null) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Undid: $undone'),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          },
+        ),
       ],
     );
   }
@@ -969,11 +984,20 @@ class _ChronologicalTaskRow extends StatelessWidget {
                         color: colors.onSurfaceVariant,
                       ),
                     ),
-                    if (isOverdue || hasConflict) ...[
+                    if (isOverdue || hasConflict || job.dependsOn.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 6,
+                        runSpacing: 4,
                         children: [
+                          if (job.dependsOn.isNotEmpty)
+                            StatusPill(
+                              label:
+                                  '${job.dependsOn.length} dep${job.dependsOn.length == 1 ? '' : 's'}',
+                              icon: Icons.link_rounded,
+                              backgroundColor: colors.surfaceContainerHighest,
+                              foregroundColor: colors.onSurfaceVariant,
+                            ),
                           if (isOverdue)
                             StatusPill(
                               label: 'Overdue',
@@ -1155,6 +1179,100 @@ class _MilestoneRow extends StatelessWidget {
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ScheduleHistoryCard extends StatelessWidget {
+  const _ScheduleHistoryCard({
+    required this.history,
+    required this.canUndo,
+    required this.onUndo,
+  });
+
+  final List<ScheduleHistoryEntry> history;
+  final bool canUndo;
+  final VoidCallback onUndo;
+
+  String _formatTime(DateTime dt) {
+    final local = dt.toLocal();
+    final h = local.hour.toString().padLeft(2, '0');
+    final m = local.minute.toString().padLeft(2, '0');
+    return '${ProjectController.formatDate(local)} $h:$m';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final recent = history.reversed.take(5).toList();
+
+    return SectionCard(
+      key: const ValueKey('timeline_history_card'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.history_rounded, color: colors.primary, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Change History',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              OutlinedButton.icon(
+                key: const ValueKey('timeline_undo_button'),
+                onPressed: canUndo ? onUndo : null,
+                icon: const Icon(Icons.undo_rounded, size: 17),
+                label: const Text('Undo'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (recent.isEmpty)
+            Text(
+              'No dependency or schedule changes recorded yet.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            )
+          else
+            for (var i = 0; i < recent.length; i++) ...[
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    recent[i].description,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    _formatTime(recent[i].timestamp),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  for (final note in recent[i].adjustedNotes)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        '  • $note',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colors.primary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              if (i < recent.length - 1) const Divider(height: 16),
+            ],
         ],
       ),
     );

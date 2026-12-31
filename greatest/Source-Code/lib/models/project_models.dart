@@ -327,6 +327,7 @@ class JobItem {
     this.deadline,
     required this.estimatedCost,
     required this.actualCost,
+    this.dependsOn = const <String>[],
   });
 
   static const List<String> defaultCategories = <String>[
@@ -353,6 +354,7 @@ class JobItem {
   final DateTime? deadline;
   final double estimatedCost;
   final double actualCost;
+  final List<String> dependsOn;
 
   String get jobName => title;
   String get contractor => assignee;
@@ -388,6 +390,7 @@ class JobItem {
     DateTime? deadline,
     double? estimatedCost,
     double? actualCost,
+    List<String>? dependsOn,
   }) {
     return JobItem(
       id: id,
@@ -403,6 +406,7 @@ class JobItem {
       deadline: deadline ?? this.deadline,
       estimatedCost: estimatedCost ?? this.estimatedCost,
       actualCost: actualCost ?? this.actualCost,
+      dependsOn: dependsOn ?? this.dependsOn,
     );
   }
 
@@ -420,6 +424,7 @@ class JobItem {
         if (deadline != null) 'deadline': deadline!.toIso8601String(),
         'estimatedCost': estimatedCost,
         'actualCost': actualCost,
+        'dependsOn': dependsOn,
       };
 
   static JobItem? fromJson(Object? raw) {
@@ -435,6 +440,7 @@ class JobItem {
     final deadlineRaw = raw['deadline'];
     final estRaw = raw['estimatedCost'];
     final actRaw = raw['actualCost'];
+    final dependsRaw = raw['dependsOn'];
 
     if (id is! String ||
         id.isEmpty ||
@@ -452,6 +458,9 @@ class JobItem {
       orElse: () => JobPriority.medium,
     );
     final status = JobStatus.fromString(raw['status']);
+    final dependsOn = dependsRaw is List
+        ? dependsRaw.whereType<String>().where((s) => s.isNotEmpty).toList()
+        : const <String>[];
 
     return JobItem(
       id: id,
@@ -469,6 +478,7 @@ class JobItem {
       deadline: deadlineRaw is String ? DateTime.tryParse(deadlineRaw) : null,
       estimatedCost: estRaw.toDouble(),
       actualCost: actRaw.toDouble(),
+      dependsOn: dependsOn,
     );
   }
 }
@@ -1106,6 +1116,68 @@ class OfflineChangeRecord {
   }
 }
 
+/// Snapshot record enabling change history inspection and exact Undo for
+/// dependency and automatic schedule adjustments.
+class ScheduleHistoryEntry {
+  const ScheduleHistoryEntry({
+    required this.id,
+    required this.description,
+    required this.timestamp,
+    required this.previousJobs,
+    this.adjustedNotes = const <String>[],
+  });
+
+  final String id;
+  final String description;
+  final DateTime timestamp;
+  final List<JobItem> previousJobs;
+  final List<String> adjustedNotes;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'description': description,
+        'timestamp': timestamp.toUtc().toIso8601String(),
+        'previousJobs': previousJobs.map((j) => j.toJson()).toList(),
+        'adjustedNotes': adjustedNotes,
+      };
+
+  static ScheduleHistoryEntry? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'];
+    final description = raw['description'];
+    final timestampRaw = raw['timestamp'];
+    final prevJobsRaw = raw['previousJobs'];
+    final notesRaw = raw['adjustedNotes'];
+
+    if (id is! String ||
+        id.isEmpty ||
+        description is! String ||
+        timestampRaw is! String ||
+        prevJobsRaw is! List) {
+      return null;
+    }
+
+    final timestamp = DateTime.tryParse(timestampRaw)?.toLocal();
+    if (timestamp == null) return null;
+
+    final prevJobs = <JobItem>[];
+    for (final entry in prevJobsRaw) {
+      final job = JobItem.fromJson(entry);
+      if (job != null) prevJobs.add(job);
+    }
+
+    return ScheduleHistoryEntry(
+      id: id,
+      description: description,
+      timestamp: timestamp,
+      previousJobs: prevJobs,
+      adjustedNotes: notesRaw is List
+          ? notesRaw.whereType<String>().toList()
+          : const <String>[],
+    );
+  }
+}
+
 /// Complete versioned JSON snapshot of all workspace data for local storage,
 /// offline resilience, and backup export/import.
 class ProjectWorkspaceSnapshot {
@@ -1122,6 +1194,7 @@ class ProjectWorkspaceSnapshot {
     required this.shoppingItems,
     required this.settings,
     this.pendingChanges = const <OfflineChangeRecord>[],
+    this.scheduleHistory = const <ScheduleHistoryEntry>[],
   });
 
   static const int currentSchemaVersion = 1;
@@ -1138,6 +1211,7 @@ class ProjectWorkspaceSnapshot {
   final List<ShoppingItem> shoppingItems;
   final ProjectSettings settings;
   final List<OfflineChangeRecord> pendingChanges;
+  final List<ScheduleHistoryEntry> scheduleHistory;
 
   Map<String, dynamic> toJson() => {
         'schemaVersion': schemaVersion,
@@ -1152,6 +1226,7 @@ class ProjectWorkspaceSnapshot {
         'shoppingItems': shoppingItems.map((e) => e.toJson()).toList(),
         'settings': settings.toJson(),
         'pendingChanges': pendingChanges.map((e) => e.toJson()).toList(),
+        'scheduleHistory': scheduleHistory.map((e) => e.toJson()).toList(),
       };
 
   static ProjectWorkspaceSnapshot? fromJson(Object? raw) {
@@ -1194,6 +1269,10 @@ class ProjectWorkspaceSnapshot {
     final pendingChanges = pendingRaw is List
         ? _decodeList(pendingRaw, OfflineChangeRecord.fromJson)
         : <OfflineChangeRecord>[];
+    final historyRaw = raw['scheduleHistory'];
+    final scheduleHistory = historyRaw is List
+        ? _decodeList(historyRaw, ScheduleHistoryEntry.fromJson)
+        : <ScheduleHistoryEntry>[];
 
     final activeRaw = raw['activeProjectId'];
     final activeProjectId = activeRaw is String &&
@@ -1214,6 +1293,7 @@ class ProjectWorkspaceSnapshot {
       shoppingItems: shoppingItems,
       settings: ProjectSettings.fromJson(raw['settings']),
       pendingChanges: pendingChanges,
+      scheduleHistory: scheduleHistory,
     );
   }
 
