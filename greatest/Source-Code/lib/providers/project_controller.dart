@@ -935,6 +935,200 @@ class ProjectController extends ChangeNotifier {
     _persistWorkspace();
   }
 
+  QuotationItem? getQuotationById(String id) {
+    for (final q in _quotations) {
+      if (q.id == id) return q;
+    }
+    return null;
+  }
+
+  /// Generates a sequential quotation reference such as `QT-2026-022`.
+  String generateQuotationReference() {
+    final year = DateTime.now().year;
+    final nextNumber = _quotations.length + 1;
+    final seq = nextNumber.toString().padLeft(3, '0');
+    return 'QT-$year-$seq';
+  }
+
+  /// Creates a detailed contractor quotation and persists the workspace.
+  Future<QuotationItem> createQuotation({
+    required String reference,
+    required String vendor,
+    required String contactPerson,
+    required String phone,
+    required String email,
+    required String address,
+    required String scope,
+    required List<QuotationLineItem> workScopeItems,
+    required double labourCost,
+    required double materialCost,
+    required List<String> exclusions,
+    required double taxRatePercent,
+    required double additionalFees,
+    required String warranty,
+    required double depositAmount,
+    required DateTime validityDate,
+    QuotationStatus status = QuotationStatus.draft,
+  }) async {
+    final cleanVendor = vendor.trim();
+    final cleanScope = scope.trim();
+    if (cleanVendor.isEmpty) {
+      throw ArgumentError.value(vendor, 'vendor', 'Contractor name is required.');
+    }
+    if (cleanScope.isEmpty) {
+      throw ArgumentError.value(scope, 'scope', 'Work scope is required.');
+    }
+
+    final cleanItems = workScopeItems
+        .where((item) => item.description.trim().isNotEmpty && item.unitPrice >= 0)
+        .toList();
+    final cleanExclusions =
+        exclusions.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    final cleanValidity = DateTime(
+      validityDate.year,
+      validityDate.month,
+      validityDate.day,
+    );
+
+    final scopeTotal =
+        cleanItems.fold<double>(0, (sum, item) => sum + item.total);
+    final safeLabour = labourCost < 0 ? 0.0 : labourCost;
+    final safeMaterial = materialCost < 0 ? 0.0 : materialCost;
+    final safeTax = taxRatePercent.clamp(0.0, 100.0);
+    final safeFees = additionalFees < 0 ? 0.0 : additionalFees;
+    final safeDeposit = depositAmount < 0 ? 0.0 : depositAmount;
+    final subtotal = scopeTotal + safeLabour + safeMaterial;
+    final grandTotal = subtotal + (subtotal * safeTax / 100) + safeFees;
+
+    _idCounter += 1;
+    final quote = QuotationItem(
+      id: 'qt_${DateTime.now().microsecondsSinceEpoch}_$_idCounter',
+      reference: reference.trim().isEmpty
+          ? generateQuotationReference()
+          : reference.trim(),
+      vendor: cleanVendor,
+      contactPerson: contactPerson.trim(),
+      phone: phone.trim(),
+      email: email.trim(),
+      address: address.trim(),
+      scope: cleanScope,
+      amount: grandTotal,
+      status: status,
+      validUntil: _formatLongDate(cleanValidity),
+      validityDate: cleanValidity,
+      lineItems: cleanItems.map((e) => e.toSummaryString()).toList(),
+      workScopeItems: cleanItems,
+      labourCost: safeLabour,
+      materialCost: safeMaterial,
+      exclusions: cleanExclusions,
+      taxRatePercent: safeTax,
+      additionalFees: safeFees,
+      warranty: warranty.trim(),
+      depositAmount: safeDeposit,
+    );
+
+    _quotations = [quote, ..._quotations];
+    _recordChange('quotation', quote.id, 'create');
+    _safeNotify();
+    await _persistWorkspace();
+    return quote;
+  }
+
+  /// Updates an existing contractor quotation and recalculates totals.
+  Future<QuotationItem?> updateQuotation(QuotationItem updated) async {
+    final index = _quotations.indexWhere((q) => q.id == updated.id);
+    if (index == -1) return null;
+
+    final cleanItems = updated.workScopeItems
+        .where((item) => item.description.trim().isNotEmpty && item.unitPrice >= 0)
+        .toList();
+    final cleanExclusions = updated.exclusions
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final safeLabour = updated.labourCost < 0 ? 0.0 : updated.labourCost;
+    final safeMaterial = updated.materialCost < 0 ? 0.0 : updated.materialCost;
+    final safeTax = updated.taxRatePercent.clamp(0.0, 100.0);
+    final safeFees = updated.additionalFees < 0 ? 0.0 : updated.additionalFees;
+    final safeDeposit = updated.depositAmount < 0 ? 0.0 : updated.depositAmount;
+    final scopeTotal =
+        cleanItems.fold<double>(0, (sum, item) => sum + item.total);
+    final hasDetailed = cleanItems.isNotEmpty ||
+        safeLabour > 0 ||
+        safeMaterial > 0 ||
+        safeTax > 0 ||
+        safeFees > 0;
+    final subtotal =
+        hasDetailed ? (scopeTotal + safeLabour + safeMaterial) : updated.amount;
+    final grandTotal =
+        hasDetailed ? subtotal + (subtotal * safeTax / 100) + safeFees : updated.amount;
+
+    final normalizedValidity = updated.validityDate != null
+        ? DateTime(
+            updated.validityDate!.year,
+            updated.validityDate!.month,
+            updated.validityDate!.day,
+          )
+        : null;
+
+    final normalized = updated.copyWith(
+      reference: updated.reference.trim(),
+      vendor: updated.vendor.trim(),
+      contactPerson: updated.contactPerson.trim(),
+      phone: updated.phone.trim(),
+      email: updated.email.trim(),
+      address: updated.address.trim(),
+      scope: updated.scope.trim(),
+      amount: grandTotal,
+      validityDate: normalizedValidity,
+      validUntil: normalizedValidity != null
+          ? _formatLongDate(normalizedValidity)
+          : updated.validUntil,
+      workScopeItems: cleanItems,
+      lineItems: cleanItems.isNotEmpty
+          ? cleanItems.map((e) => e.toSummaryString()).toList()
+          : updated.lineItems,
+      labourCost: safeLabour,
+      materialCost: safeMaterial,
+      exclusions: cleanExclusions,
+      taxRatePercent: safeTax,
+      additionalFees: safeFees,
+      warranty: updated.warranty.trim(),
+      depositAmount: safeDeposit,
+    );
+
+    final next = List<QuotationItem>.from(_quotations);
+    next[index] = normalized;
+    _quotations = next;
+
+    _recordChange('quotation', normalized.id, 'update');
+    _safeNotify();
+    await _persistWorkspace();
+    return normalized;
+  }
+
+  /// Deletes a quotation record by id and persists changes locally.
+  Future<bool> deleteQuotation(String id) async {
+    final index = _quotations.indexWhere((q) => q.id == id);
+    if (index == -1) return false;
+
+    final next = List<QuotationItem>.from(_quotations)..removeAt(index);
+    _quotations = next;
+    _recordChange('quotation', id, 'delete');
+    _safeNotify();
+    await _persistWorkspace();
+    return true;
+  }
+
+  static String _formatLongDate(DateTime date) {
+    const months = <String>[
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final day = date.day.toString().padLeft(2, '0');
+    return '${months[date.month - 1]} $day, ${date.year}';
+  }
+
   void _applySnapshot(ProjectWorkspaceSnapshot snapshot) {
     _projects = List<ProjectItem>.from(snapshot.projects);
     _activeProjectId = snapshot.activeProjectId;
@@ -1278,61 +1472,172 @@ class ProjectController extends ChangeNotifier {
         ),
       ];
 
-  static List<QuotationItem> _seedQuotations() => const [
+  static List<QuotationItem> _seedQuotations() => [
         QuotationItem(
           id: 'q1',
           reference: 'QT-2026-014',
           vendor: 'AquaFlow Systems',
+          contactPerson: 'Suresh Menon',
+          phone: '+91 98450 22104',
+          email: 'quotes@aquaflow.example',
+          address: '14th Main, HSR Layout, Bengaluru',
           scope: 'Rainwater filtration & 5,000L tank setup',
           amount: 7200,
           status: QuotationStatus.approved,
           validUntil: 'Jan 20, 2027',
-          lineItems: [
-            '5,000L UV-stabilized storage tank — 3,800',
-            'First-flush diverter & mesh filter — 1,400',
-            'Piping, clamps & installation labor — 2,000',
+          validityDate: DateTime(2027, 1, 20),
+          lineItems: const [
+            '5,000L UV-stabilized storage tank — 3,200',
+            'First-flush diverter & mesh filter — 1,100',
+            'Piping & stainless clamps — 700',
           ],
+          workScopeItems: const [
+            QuotationLineItem(
+              description: '5,000L UV-stabilized storage tank',
+              quantity: 1,
+              unit: 'unit',
+              unitPrice: 3200,
+            ),
+            QuotationLineItem(
+              description: 'First-flush diverter & mesh filter',
+              quantity: 1,
+              unit: 'kit',
+              unitPrice: 1100,
+            ),
+            QuotationLineItem(
+              description: 'Piping & stainless clamps',
+              quantity: 1,
+              unit: 'lot',
+              unitPrice: 700,
+            ),
+          ],
+          labourCost: 1000,
+          materialCost: 0,
+          exclusions: const [
+            'Structural roof reinforcement',
+            'Municipal plumbing permit fees',
+          ],
+          taxRatePercent: 18,
+          additionalFees: 120,
+          warranty: '5 years on tank, 2 years on workmanship',
+          depositAmount: 2500,
         ),
         QuotationItem(
           id: 'q2',
           reference: 'QT-2026-018',
           vendor: 'BrightLine Electrical',
+          contactPerson: 'Kavya Nair',
+          phone: '+91 99001 44512',
+          email: 'billing@brightline.example',
+          address: '80 Feet Road, Indiranagar, Bengaluru',
           scope: 'Smart lighting & surge protection upgrade',
           amount: 3450,
           status: QuotationStatus.pending,
           validUntil: 'Jan 14, 2027',
-          lineItems: [
-            'Dimmable LED downlights (18 units) — 1,650',
-            'Smart wall switches & hub — 950',
-            'Wiring, testing & panel labeling — 850',
+          validityDate: DateTime(2027, 1, 14),
+          lineItems: const [
+            'Dimmable LED downlights (18 units) — 1,350',
+            'Smart wall switches & hub — 750',
           ],
+          workScopeItems: const [
+            QuotationLineItem(
+              description: 'Dimmable LED downlights',
+              quantity: 18,
+              unit: 'pcs',
+              unitPrice: 75,
+            ),
+            QuotationLineItem(
+              description: 'Smart wall switches & hub',
+              quantity: 1,
+              unit: 'set',
+              unitPrice: 750,
+            ),
+          ],
+          labourCost: 700,
+          materialCost: 200,
+          exclusions: const ['False ceiling patching and repainting'],
+          taxRatePercent: 12,
+          additionalFees: 90,
+          warranty: '2 years manufacturer & installation warranty',
+          depositAmount: 1000,
         ),
         QuotationItem(
           id: 'q3',
           reference: 'QT-2026-021',
           vendor: 'StoneCraft Bath',
+          contactPerson: 'Manoj Rao',
+          phone: '+91 97400 77821',
+          email: 'projects@stonecraft.example',
+          address: 'Whitefield Main Rd, Bengaluru',
           scope: 'Bathroom tiling & low-flow fixture pack',
           amount: 5100,
           status: QuotationStatus.pending,
           validUntil: 'Jan 25, 2027',
-          lineItems: [
-            'Anti-slip porcelain floor tiles — 1,900',
-            'Low-flow rain shower & mixer — 1,450',
-            'Waterproofing membrane & install — 1,750',
+          validityDate: DateTime(2027, 1, 25),
+          lineItems: const [
+            'Anti-slip porcelain floor tiles — 1,500',
+            'Low-flow rain shower & mixer — 1,200',
           ],
+          workScopeItems: const [
+            QuotationLineItem(
+              description: 'Anti-slip porcelain floor tiles',
+              quantity: 1,
+              unit: 'lot',
+              unitPrice: 1500,
+            ),
+            QuotationLineItem(
+              description: 'Low-flow rain shower & mixer',
+              quantity: 1,
+              unit: 'set',
+              unitPrice: 1200,
+            ),
+          ],
+          labourCost: 1300,
+          materialCost: 500,
+          exclusions: const ['Concealed cistern relocation', 'Vanity mirror'],
+          taxRatePercent: 10,
+          additionalFees: 150,
+          warranty: '3 years waterproofing warranty',
+          depositAmount: 1500,
         ),
         QuotationItem(
           id: 'q4',
           reference: 'QT-2026-011',
           vendor: 'Metro Paints Co.',
+          contactPerson: 'Deepak Verma',
+          phone: '+91 98860 33190',
+          email: 'sales@metropaints.example',
+          address: 'Koramangala 4th Block, Bengaluru',
           scope: 'Exterior weatherproof coating quote',
           amount: 2800,
           status: QuotationStatus.draft,
           validUntil: 'Feb 01, 2027',
-          lineItems: [
-            'Elastomeric primer & sealer — 1,100',
-            'Weather-shield matte topcoat — 1,700',
+          validityDate: DateTime(2027, 2, 1),
+          lineItems: const [
+            'Elastomeric primer & sealer — 900',
+            'Weather-shield matte topcoat — 1,100',
           ],
+          workScopeItems: const [
+            QuotationLineItem(
+              description: 'Elastomeric primer & sealer',
+              quantity: 1,
+              unit: 'lot',
+              unitPrice: 900,
+            ),
+            QuotationLineItem(
+              description: 'Weather-shield matte topcoat',
+              quantity: 1,
+              unit: 'lot',
+              unitPrice: 1100,
+            ),
+          ],
+          labourCost: 500,
+          materialCost: 0,
+          exclusions: const ['Exterior scaffolding rental above 2 floors'],
+          taxRatePercent: 12,
+          additionalFees: 0,
+          warranty: '4 years anti-peel finish warranty',
+          depositAmount: 700,
         ),
       ];
 

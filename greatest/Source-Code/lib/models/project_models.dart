@@ -572,39 +572,224 @@ class TimelineMilestone {
   }
 }
 
-enum QuotationStatus { draft, pending, approved, declined }
+enum QuotationStatus {
+  draft(label: 'Draft'),
+  pending(label: 'Pending'),
+  approved(label: 'Approved'),
+  declined(label: 'Declined');
+
+  const QuotationStatus({required this.label});
+
+  final String label;
+}
+
+/// Structured itemized scope entry inside a contractor [QuotationItem].
+class QuotationLineItem {
+  const QuotationLineItem({
+    required this.description,
+    this.quantity = 1,
+    this.unit = 'item',
+    required this.unitPrice,
+  });
+
+  final String description;
+  final double quantity;
+  final String unit;
+  final double unitPrice;
+
+  double get total => quantity * unitPrice;
+
+  String toSummaryString() {
+    final qtyText = quantity == quantity.roundToDouble()
+        ? quantity.toStringAsFixed(0)
+        : quantity.toStringAsFixed(1);
+    final priceText = total == total.roundToDouble()
+        ? total.toStringAsFixed(0)
+        : total.toStringAsFixed(2);
+    return '$description ($qtyText $unit) — $priceText';
+  }
+
+  QuotationLineItem copyWith({
+    String? description,
+    double? quantity,
+    String? unit,
+    double? unitPrice,
+  }) {
+    return QuotationLineItem(
+      description: description ?? this.description,
+      quantity: quantity ?? this.quantity,
+      unit: unit ?? this.unit,
+      unitPrice: unitPrice ?? this.unitPrice,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'description': description,
+        'quantity': quantity,
+        'unit': unit,
+        'unitPrice': unitPrice,
+      };
+
+  static QuotationLineItem? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final description = raw['description'];
+    final quantityRaw = raw['quantity'];
+    final unitRaw = raw['unit'];
+    final unitPriceRaw = raw['unitPrice'];
+
+    if (description is! String ||
+        description.trim().isEmpty ||
+        unitPriceRaw is! num) {
+      return null;
+    }
+
+    final qty = quantityRaw is num ? quantityRaw.toDouble() : 1.0;
+    return QuotationLineItem(
+      description: description.trim(),
+      quantity: qty <= 0 ? 1.0 : qty,
+      unit: unitRaw is String && unitRaw.trim().isNotEmpty
+          ? unitRaw.trim()
+          : 'item',
+      unitPrice: unitPriceRaw.toDouble(),
+    );
+  }
+}
 
 class QuotationItem {
   const QuotationItem({
     required this.id,
     required this.reference,
     required this.vendor,
+    this.contactPerson = '',
+    this.phone = '',
+    this.email = '',
+    this.address = '',
     required this.scope,
     required this.amount,
     required this.status,
     required this.validUntil,
+    this.validityDate,
     required this.lineItems,
+    this.workScopeItems = const <QuotationLineItem>[],
+    this.labourCost = 0,
+    this.materialCost = 0,
+    this.exclusions = const <String>[],
+    this.taxRatePercent = 0,
+    this.additionalFees = 0,
+    this.warranty = '',
+    this.depositAmount = 0,
   });
 
   final String id;
   final String reference;
   final String vendor;
+  final String contactPerson;
+  final String phone;
+  final String email;
+  final String address;
   final String scope;
   final double amount;
   final QuotationStatus status;
   final String validUntil;
+  final DateTime? validityDate;
   final List<String> lineItems;
+  final List<QuotationLineItem> workScopeItems;
+  final double labourCost;
+  final double materialCost;
+  final List<String> exclusions;
+  final double taxRatePercent;
+  final double additionalFees;
+  final String warranty;
+  final double depositAmount;
 
-  QuotationItem copyWith({QuotationStatus? status}) {
+  double get scopeItemsTotal =>
+      workScopeItems.fold<double>(0, (sum, item) => sum + item.total);
+
+  bool get hasDetailedPricing =>
+      workScopeItems.isNotEmpty ||
+      labourCost > 0 ||
+      materialCost > 0 ||
+      taxRatePercent > 0 ||
+      additionalFees > 0;
+
+  double get subtotal => hasDetailedPricing
+      ? scopeItemsTotal + labourCost + materialCost
+      : amount;
+
+  double get taxAmount => subtotal * (taxRatePercent / 100);
+
+  double get grandTotal => hasDetailedPricing
+      ? subtotal + taxAmount + additionalFees
+      : amount;
+
+  double get balanceAfterDeposit {
+    final diff = grandTotal - depositAmount;
+    return diff < 0 ? 0 : diff;
+  }
+
+  bool get isExpired {
+    if (validityDate == null ||
+        status == QuotationStatus.approved ||
+        status == QuotationStatus.declined) {
+      return false;
+    }
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final validDay =
+        DateTime(validityDate!.year, validityDate!.month, validityDate!.day);
+    return validDay.isBefore(today);
+  }
+
+  /// Displays structured work scope lines when available, otherwise falls back
+  /// to legacy plain-string [lineItems].
+  List<String> get displayLineItems => workScopeItems.isNotEmpty
+      ? workScopeItems.map((e) => e.toSummaryString()).toList()
+      : lineItems;
+
+  QuotationItem copyWith({
+    String? reference,
+    String? vendor,
+    String? contactPerson,
+    String? phone,
+    String? email,
+    String? address,
+    String? scope,
+    double? amount,
+    QuotationStatus? status,
+    String? validUntil,
+    DateTime? validityDate,
+    List<String>? lineItems,
+    List<QuotationLineItem>? workScopeItems,
+    double? labourCost,
+    double? materialCost,
+    List<String>? exclusions,
+    double? taxRatePercent,
+    double? additionalFees,
+    String? warranty,
+    double? depositAmount,
+  }) {
     return QuotationItem(
       id: id,
-      reference: reference,
-      vendor: vendor,
-      scope: scope,
-      amount: amount,
+      reference: reference ?? this.reference,
+      vendor: vendor ?? this.vendor,
+      contactPerson: contactPerson ?? this.contactPerson,
+      phone: phone ?? this.phone,
+      email: email ?? this.email,
+      address: address ?? this.address,
+      scope: scope ?? this.scope,
+      amount: amount ?? this.amount,
       status: status ?? this.status,
-      validUntil: validUntil,
-      lineItems: lineItems,
+      validUntil: validUntil ?? this.validUntil,
+      validityDate: validityDate ?? this.validityDate,
+      lineItems: lineItems ?? this.lineItems,
+      workScopeItems: workScopeItems ?? this.workScopeItems,
+      labourCost: labourCost ?? this.labourCost,
+      materialCost: materialCost ?? this.materialCost,
+      exclusions: exclusions ?? this.exclusions,
+      taxRatePercent: taxRatePercent ?? this.taxRatePercent,
+      additionalFees: additionalFees ?? this.additionalFees,
+      warranty: warranty ?? this.warranty,
+      depositAmount: depositAmount ?? this.depositAmount,
     );
   }
 
@@ -612,11 +797,25 @@ class QuotationItem {
         'id': id,
         'reference': reference,
         'vendor': vendor,
+        'contactPerson': contactPerson,
+        'phone': phone,
+        'email': email,
+        'address': address,
         'scope': scope,
         'amount': amount,
         'status': status.name,
         'validUntil': validUntil,
+        if (validityDate != null)
+          'validityDate': validityDate!.toIso8601String(),
         'lineItems': lineItems,
+        'workScopeItems': workScopeItems.map((e) => e.toJson()).toList(),
+        'labourCost': labourCost,
+        'materialCost': materialCost,
+        'exclusions': exclusions,
+        'taxRatePercent': taxRatePercent,
+        'additionalFees': additionalFees,
+        'warranty': warranty,
+        'depositAmount': depositAmount,
       };
 
   static QuotationItem? fromJson(Object? raw) {
@@ -646,15 +845,55 @@ class QuotationItem {
     );
     final lineItems = lineItemsRaw.whereType<String>().toList();
 
+    final workScopeRaw = raw['workScopeItems'];
+    final workScopeItems = <QuotationLineItem>[];
+    if (workScopeRaw is List) {
+      for (final entry in workScopeRaw) {
+        final item = QuotationLineItem.fromJson(entry);
+        if (item != null) workScopeItems.add(item);
+      }
+    }
+
+    final exclusionsRaw = raw['exclusions'];
+    final exclusions = exclusionsRaw is List
+        ? exclusionsRaw.whereType<String>().where((s) => s.trim().isNotEmpty).toList()
+        : const <String>[];
+
+    final contactPerson = raw['contactPerson'];
+    final phone = raw['phone'];
+    final email = raw['email'];
+    final address = raw['address'];
+    final validityRaw = raw['validityDate'];
+    final labourRaw = raw['labourCost'];
+    final materialRaw = raw['materialCost'];
+    final taxRaw = raw['taxRatePercent'];
+    final feesRaw = raw['additionalFees'];
+    final warrantyRaw = raw['warranty'];
+    final depositRaw = raw['depositAmount'];
+
     return QuotationItem(
       id: id,
       reference: reference,
       vendor: vendor,
+      contactPerson: contactPerson is String ? contactPerson : '',
+      phone: phone is String ? phone : '',
+      email: email is String ? email : '',
+      address: address is String ? address : '',
       scope: scope,
       amount: amountRaw.toDouble(),
       status: status,
       validUntil: validUntil,
+      validityDate:
+          validityRaw is String ? DateTime.tryParse(validityRaw) : null,
       lineItems: lineItems,
+      workScopeItems: workScopeItems,
+      labourCost: labourRaw is num ? labourRaw.toDouble() : 0,
+      materialCost: materialRaw is num ? materialRaw.toDouble() : 0,
+      exclusions: exclusions,
+      taxRatePercent: taxRaw is num ? taxRaw.toDouble() : 0,
+      additionalFees: feesRaw is num ? feesRaw.toDouble() : 0,
+      warranty: warrantyRaw is String ? warrantyRaw : '',
+      depositAmount: depositRaw is num ? depositRaw.toDouble() : 0,
     );
   }
 }

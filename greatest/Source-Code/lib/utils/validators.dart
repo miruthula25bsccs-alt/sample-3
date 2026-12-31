@@ -230,4 +230,76 @@ abstract final class Validators {
     }
     return null;
   }
+
+  static String? quotationVendor(String? value) {
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      return 'Please enter the contractor name';
+    }
+    if (trimmed.length < 2) {
+      return 'Contractor name must be at least 2 characters';
+    }
+    if (trimmed.length > 80) {
+      return 'Contractor name must be at most 80 characters';
+    }
+    return null;
+  }
+
+  static String? quotationScope(String? value) {
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      return 'Please enter the quotation work scope';
+    }
+    if (trimmed.length < 3) {
+      return 'Scope must be at least 3 characters';
+    }
+    if (trimmed.length > 200) {
+      return 'Scope must be at most 200 characters';
+    }
+    return null;
+  }
+
+  static String? quotationEmail(String? value) {
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(trimmed)) {
+      return 'Please enter a valid email address';
+    }
+    return null;
+  }
+
+  static String? quotationPhone(String? value) {
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    if (trimmed.length < 7 || !RegExp(r'^[0-9+\-\s()]+$').hasMatch(trimmed)) {
+      return 'Please enter a valid phone number';
+    }
+    return null;
+  }
+
+  static String? nonNegativeAmount(String? value, {String label = 'amount'}) {
+    final sanitized = (value ?? '').trim().replaceAll(',', '');
+    if (sanitized.isEmpty) return null;
+    final parsed = double.tryParse(sanitized);
+    if (parsed == null || !parsed.isFinite) {
+      return 'Enter a valid $label';
+    }
+    if (parsed < 0) {
+      return 'Cannot be negative';
+    }
+    return null;
+  }
+
+  static String? taxRate(String? value) {
+    final sanitized = (value ?? '').trim().replaceAll('%', '');
+    if (sanitized.isEmpty) return null;
+    final parsed = double.tryParse(sanitized);
+    if (parsed == null || !parsed.isFinite) {
+      return 'Enter a valid tax %';
+    }
+    if (parsed < 0 || parsed > 100) {
+      return 'Must be 0–100%';
+    }
+    return null;
+  }
 }

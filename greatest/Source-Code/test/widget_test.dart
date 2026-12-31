@@ -573,6 +573,106 @@ void main() {
     });
   });
 
+  group('Contractor Quotations', () {
+    test('calculates totals, serializes JSON, supports CRUD and legacy snapshots', () async {
+      final controller = ProjectController();
+      expect(controller.quotations.length, 4);
+
+      // Verify seeded quotation math matches grand total.
+      expect(controller.getQuotationById('q1')!.grandTotal, 7200);
+      expect(controller.getQuotationById('q2')!.grandTotal, 3450);
+      expect(controller.getQuotationById('q3')!.grandTotal, 5100);
+      expect(controller.getQuotationById('q4')!.grandTotal, 2800);
+
+      // Validators.
+      expect(Validators.quotationVendor(''), isNotNull);
+      expect(Validators.quotationScope(''), isNotNull);
+      expect(Validators.quotationEmail('bad-email'), isNotNull);
+      expect(Validators.quotationEmail('ok@vendor.com'), isNull);
+      expect(Validators.taxRate('150'), isNotNull);
+      expect(Validators.taxRate('18'), isNull);
+
+      // Create contractor quotation with full itemized breakdown.
+      final created = await controller.createQuotation(
+        reference: 'QT-2026-099',
+        vendor: 'HydroTech Plumbing',
+        contactPerson: 'Anil Kumar',
+        phone: '+91 98450 11223',
+        email: 'anil@hydrotech.example',
+        address: 'MG Road, Bengaluru',
+        scope: 'UV filtration and booster line setup',
+        workScopeItems: const [
+          QuotationLineItem(
+            description: 'UV sterilization unit',
+            quantity: 2,
+            unit: 'pcs',
+            unitPrice: 500,
+          ),
+        ],
+        labourCost: 600,
+        materialCost: 400,
+        exclusions: const ['Electrical panel upgrade'],
+        taxRatePercent: 10,
+        additionalFees: 100,
+        warranty: '3 years parts & labour',
+        depositAmount: 500,
+        validityDate: DateTime(2027, 3, 15),
+        status: QuotationStatus.pending,
+      );
+
+      // (1000 + 600 + 400) = 2000 subtotal + 200 tax + 100 fees = 2300.
+      expect(created.scopeItemsTotal, 1000);
+      expect(created.subtotal, 2000);
+      expect(created.taxAmount, 200);
+      expect(created.grandTotal, 2300);
+      expect(created.balanceAfterDeposit, 1800);
+
+      // Persist & reload in a fresh controller.
+      final reloaded = ProjectController();
+      await reloaded.initialize();
+      final fetched = reloaded.getQuotationById(created.id);
+      expect(fetched, isNotNull);
+      expect(fetched!.vendor, 'HydroTech Plumbing');
+      expect(fetched.warranty, '3 years parts & labour');
+      expect(fetched.exclusions, contains('Electrical panel upgrade'));
+      expect(fetched.grandTotal, 2300);
+
+      // Update.
+      final updated = await reloaded.updateQuotation(
+        fetched.copyWith(
+          labourCost: 900,
+          status: QuotationStatus.approved,
+        ),
+      );
+      expect(updated?.status, QuotationStatus.approved);
+      // (1000 + 900 + 400) = 2300 + 230 tax + 100 fees = 2630.
+      expect(updated?.grandTotal, 2630);
+
+      // Delete.
+      final deleted = await reloaded.deleteQuotation(created.id);
+      expect(deleted, isTrue);
+      expect(reloaded.getQuotationById(created.id), isNull);
+
+      // Legacy snapshot JSON without new fields still decodes cleanly.
+      final legacy = QuotationItem.fromJson({
+        'id': 'q_legacy',
+        'reference': 'QT-OLD-001',
+        'vendor': 'Legacy Vendor',
+        'scope': 'Basic repair',
+        'amount': 1250,
+        'status': 'pending',
+        'validUntil': 'Jan 30, 2027',
+        'lineItems': ['Pipe repair — 1,250'],
+      });
+      expect(legacy, isNotNull);
+      expect(legacy!.grandTotal, 1250);
+      expect(legacy.workScopeItems, isEmpty);
+
+      controller.dispose();
+      reloaded.dispose();
+    });
+  });
+
   group('AuthService & SessionManager', () {
     test('stores only salted password hashes and locks out repeated failures', () async {
       final service = AuthService(
@@ -897,6 +997,51 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('more_nav_quotation')));
       await tester.pumpAndSettle();
       expect(find.text('AquaFlow Systems'), findsOneWidget);
+
+      // Create -> View -> Edit -> Delete contractor quotation.
+      await tester.tap(find.byKey(const ValueKey('quotations_create_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('quote_vendor_field')),
+        'ClearDrop Contractors',
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('quote_scope_field')),
+        200,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('quote_scope_field')),
+        'Roof gutter upgrade and filter box',
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('quote_labour_field')),
+        200,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('quote_labour_field')),
+        '800',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('quote_material_field')),
+        '1200',
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('quote_save_button')),
+        200,
+      );
+      await tester.tap(find.byKey(const ValueKey('quote_save_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('ClearDrop Contractors'), findsOneWidget);
+
+      await tester.tap(find.text('ClearDrop Contractors'));
+      await tester.pumpAndSettle();
+      expect(find.text('Itemized Work Scope'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('quote_detail_delete_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('quote_confirm_delete_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('ClearDrop Contractors'), findsNothing);
 
       await tapBottomTab('More');
       await tester.tap(find.byKey(const ValueKey('more_nav_payments')));
